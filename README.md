@@ -69,6 +69,8 @@ node test/smoke-linux.mjs dist/BotHub-FiRe-<версия>-linux-x86_64.AppImage 
 4. Отдельный шаг кладёт в черновик `SHA256SUMS.txt` и собирает заполненные манифесты менеджеров пакетов (артефакт workflow `packaging-v…`).
 5. Проверить черновик и нажать **Publish release**. До публикации выпуск не видят ни люди, ни обновление в приложениях.
 
+Образы GitHub Actions: `ubuntu-24.04`, `windows-2022`, `macos-15` (Apple Silicon; на нём же собирается и x64 для Intel). GitHub держит только две последние версии macOS — когда снимут `macos-15`, заменить на `macos-26` (`macos-14` уже снят, на нём упала сборка v0.1.0). Действия — `actions/checkout`, `setup-node`, `upload-artifact` версии 7 (Node 24). Переводы строк в репозитории — LF на всех системах (`.gitattributes`).
+
 Подпись выключена, пока нет сертификатов. Когда появятся — секреты репозитория (только имена, значения в репозиторий не кладутся):
 
 - macOS: `CSC_LINK` (base64 .p12 «Developer ID Application»), `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` — с ними сборка подписывается и нотаризуется, а обновления на Mac начинают ставиться сами.

@@ -27,12 +27,15 @@ jobs:
             target: linux
           - os: windows-2022
             target: win
-          - os: macos-14
+          # macos-14 was retired (v0.1.0 failed: "not supported"); macos-15 is
+          # Apple Silicon and builds both arm64 and x64 (electron-builder fetches
+          # the x64 Electron, no native modules). README, "Release" → runners.
+          - os: macos-15
             target: mac
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -88,8 +91,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Download the release files
@@ -105,7 +108,7 @@ jobs:
           (cd dist && sha256sum BotHub-FiRe-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
           gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --clobber
       - run: node scripts/manifests.mjs --dir dist --out dist/packaging
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packaging-${{ github.ref_name }}
           path: dist/packaging

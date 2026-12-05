@@ -38,16 +38,20 @@ export function render(text, vars) {
   return { text: out, missing: [...missing] };
 }
 
+/**
+ * Template paths relative to dir, always with "/" (not path.relative: on Windows
+ * that gives "homebrew\bothub-fire.rb" and the v0.1.0 CI build failed on it).
+ */
 export function listTemplates(dir = path.join(ROOT, 'packaging')) {
   const out = [];
-  const walk = (d) => {
+  const walk = (d, rel) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else out.push(path.relative(dir, p));
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else out.push(r);
     }
   };
-  walk(dir);
+  walk(dir, '');
   return out.sort();
 }
 

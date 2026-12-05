@@ -45,6 +45,21 @@ test('every template is filled completely by a full release', () => {
   assert.ok(urls >= 6, `release URLs checked: ${urls}`);
 });
 
+test('template paths use "/" on Windows too', () => {
+  // Catches the v0.1.0 CI failure on windows-2022: path.relative gave
+  // "homebrew\bothub-fire.rb" and the template list did not match
+  const posix = listTemplates();
+  const relative = path.relative;
+  path.relative = path.win32.relative;
+  try {
+    assert.deepEqual(listTemplates(), posix);
+  } finally {
+    path.relative = relative;
+  }
+  assert.ok(posix.includes('homebrew/bothub-fire.rb'));
+  assert.ok(posix.every((f) => !f.includes('\\')), posix.join(' '));
+});
+
 test('templates name no competitor and carry no local paths', () => {
   for (const f of listTemplates()) {
     const text = fs.readFileSync(path.join(ROOT, 'packaging', f), 'utf8');
