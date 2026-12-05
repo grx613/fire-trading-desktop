@@ -1,0 +1,31 @@
+{
+  "name": "bothub-fire",
+  "productName": "BotHub FiRe",
+  "version": "0.1.0",
+  "description": "BotHub FiRe desktop app: FiRe Trading charts, alerts as system notifications, tray",
+  "homepage": "https://fire.bothub.chat",
+  "author": {
+    "name": "BotHub FiRe",
+    "email": "grx613@users.noreply.github.com"
+  },
+  "private": true,
+  "type": "module",
+  "main": "src/main.js",
+  "desktopName": "bothub-fire.desktop",
+  "scripts": {
+    "prepare-assets": "node scripts/prepare-assets.mjs",
+    "start": "npm run prepare-assets && electron .",
+    "test": "node --test test/*.test.mjs",
+    "dist:linux": "npm run prepare-assets && electron-builder --linux AppImage deb rpm --publish never",
+    "dist:win": "npm run prepare-assets && electron-builder --win nsis --publish never",
+    "dist:mac": "npm run prepare-assets && electron-builder --mac dmg zip --arm64 --x64 -c.mac.identity=- --publish never",
+    "manifests": "node scripts/manifests.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.1"
+  }
+}

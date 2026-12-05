@@ -1,0 +1,111 @@
+# Builds of BotHub FiRe on a version tag (vX.Y.Z): macOS (Apple Silicon and
+# Intel), Windows and Linux. The files go to a DRAFT GitHub Release of this
+# repository — nothing is visible to users or to the in-app updater until the
+# draft is published by hand (README, "Release").
+#
+# Signing is off until the certificates exist. When they do, add the repository
+# secrets below (names only; values never go into the repository):
+#   macOS:   CSC_LINK (base64 .p12 of "Developer ID Application"), CSC_KEY_PASSWORD,
+#            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID (notarization)
+#   Windows: WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD (or a cloud signing service)
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: windows-2022
+            target: win
+          - os: macos-14
+            target: mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tag matches package.json version
+        shell: bash
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != package.json $v"; exit 1; }
+      - run: npm ci
+      - run: npm test
+      - name: rpm tools
+        if: matrix.target == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Build and upload to the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          npm run prepare-assets
+          extra=()
+          case "${{ matrix.target }}" in
+            linux) args=(--linux AppImage deb rpm) ;;
+            win)
+              args=(--win nsis --x64)
+              [ -n "$WIN_CSC_LINK" ] || { unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; export CSC_IDENTITY_AUTO_DISCOVERY=false; }
+              ;;
+            mac)
+              args=(--mac dmg zip --arm64 --x64)
+              if [ -n "$CSC_LINK" ]; then
+                [ -n "$APPLE_ID" ] && extra+=(-c.mac.notarize=true)
+              else
+                # No Developer ID yet: ad-hoc signature (Apple Silicon will not start
+                # a completely unsigned app); users remove the quarantine flag.
+                unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+                export CSC_IDENTITY_AUTO_DISCOVERY=false
+                extra+=(-c.mac.identity=-)
+              fi
+              ;;
+          esac
+          npx electron-builder "${args[@]}" "${extra[@]}" --publish always
+
+  packaging:
+    # Checksums for users and filled-in manifests for the package managers
+    # (Homebrew, winget, AUR, Flathub, Snap) — as a workflow artifact for the
+    # maintainer; nothing is submitted anywhere from here.
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p dist
+          gh release download "$GITHUB_REF_NAME" -D dist -p '*.dmg' -p '*.zip' -p '*.exe' -p '*.deb' -p '*.rpm' -p '*.AppImage'
+      - name: SHA256SUMS to the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          (cd dist && sha256sum BotHub-FiRe-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --clobber
+      - run: node scripts/manifests.mjs --dir dist --out dist/packaging
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packaging-${{ github.ref_name }}
+          path: dist/packaging

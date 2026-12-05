@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>chat.bothub.fire</id>
+  <name>BotHub FiRe</name>
+  <summary>Trading charts, indicators and alerts</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <developer id="chat.bothub">
+    <name>BotHub FiRe</name>
+  </developer>
+  <description>
+    <p>The desktop app of BotHub FiRe: the FiRe Trading terminal with candlestick charts, more than a hundred indicators, drawing tools and your own scripts.</p>
+    <ul>
+      <li>Several chart windows side by side</li>
+      <li>Price, indicator and drawing alerts as system notifications, also when the window is closed to the tray</li>
+      <li>Keyboard shortcuts for windows, zoom and sections</li>
+      <li>Interface in English, Russian, Spanish and French</li>
+    </ul>
+    <p>Market data and your account live on fire.bothub.chat; an internet connection is required.</p>
+  </description>
+  <launchable type="desktop-id">chat.bothub.fire.desktop</launchable>
+  <url type="homepage">https://fire.bothub.chat/</url>
+  <url type="vcs-browser">https://github.com/grx613/fire-trading-desktop</url>
+  <url type="bugtracker">https://github.com/grx613/fire-trading-desktop/issues</url>
+  <categories>
+    <category>Office</category>
+    <category>Finance</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <screenshots>
+    <screenshot type="default">
+      <caption>FiRe Trading terminal</caption>
+      <image>https://raw.githubusercontent.com/grx613/fire-trading-desktop/main/screenshots/trading.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

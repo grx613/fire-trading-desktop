@@ -1,0 +1,47 @@
+# Flatpak manifest for Flathub (repository flathub/chat.bothub.fire after the
+# submission is accepted). Repacks the .deb of the GitHub release onto the
+# Electron base app; Chromium's own sandbox is replaced by zypak.
+app-id: chat.bothub.fire
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '24.08'
+command: bothub-fire
+separate-locales: false
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --env=ELECTRON_TRASH=gio
+modules:
+  - name: bothub-fire
+    buildsystem: simple
+    sources:
+      - type: file
+        dest-filename: bothub-fire.deb
+        url: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+        sha256: '@SHA256_DEB_AMD64@'
+        only-arches: [x86_64]
+      - type: file
+        path: chat.bothub.fire.metainfo.xml
+      - type: file
+        path: chat.bothub.fire.desktop
+      - type: script
+        dest-filename: bothub-fire.sh
+        commands:
+          - exec zypak-wrapper /app/fire/bothub-fire "$@"
+    build-commands:
+      - bsdtar -xf bothub-fire.deb data.tar.xz
+      - tar -xf data.tar.xz
+      - mv "opt/BotHub FiRe" /app/fire
+      - rm -f /app/fire/chrome-sandbox
+      - install -Dm755 bothub-fire.sh /app/bin/bothub-fire
+      - install -Dm644 chat.bothub.fire.desktop /app/share/applications/chat.bothub.fire.desktop
+      - install -Dm644 chat.bothub.fire.metainfo.xml /app/share/metainfo/chat.bothub.fire.metainfo.xml
+      - install -Dm644 usr/share/icons/hicolor/512x512/apps/bothub-fire.png /app/share/icons/hicolor/512x512/apps/chat.bothub.fire.png

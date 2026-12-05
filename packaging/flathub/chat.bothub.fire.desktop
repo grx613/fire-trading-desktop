@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=BotHub FiRe
+Comment=FiRe Trading charts and alerts
+Exec=bothub-fire %U
+Icon=chat.bothub.fire
+Type=Application
+Terminal=false
+Categories=Office;Finance;
+Keywords=trading;charts;stocks;crypto;alerts;
+StartupWMClass=bothub-fire

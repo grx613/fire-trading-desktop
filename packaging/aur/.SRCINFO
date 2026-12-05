@@ -1,0 +1,25 @@
+pkgbase = bothub-fire-bin
+	pkgdesc = FiRe Trading charts, indicators and alerts as desktop notifications
+	pkgver = @VERSION@
+	pkgrel = 1
+	url = https://fire.bothub.chat/
+	arch = x86_64
+	license = LicenseRef-proprietary
+	depends = gtk3
+	depends = libnotify
+	depends = nss
+	depends = libxss
+	depends = libxtst
+	depends = xdg-utils
+	depends = at-spi2-core
+	depends = util-linux-libs
+	depends = libsecret
+	optdepends = libappindicator-gtk3: tray icon on some desktops
+	provides = bothub-fire
+	conflicts = bothub-fire
+	options = !strip
+	options = !debug
+	source = BotHub-FiRe-@VERSION@-linux-amd64.deb::https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+	sha256sums = @SHA256_DEB_AMD64@
+
+pkgname = bothub-fire-bin

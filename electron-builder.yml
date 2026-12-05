@@ -1,0 +1,70 @@
+# Builds of BotHub FiRe for the desktop (electron-builder).
+# Linux: AppImage, deb, rpm. Windows: NSIS installer. macOS: dmg + zip, Apple
+# Silicon and Intel. Signing is off until the certificates exist: see README,
+# "Signing". Releases and the update feed: GitHub Releases of grx613/fire-trading-desktop.
+appId: chat.bothub.fire
+productName: BotHub FiRe
+copyright: BotHub FiRe
+artifactName: BotHub-FiRe-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist
+  buildResources: build-res
+files:
+  - package.json
+  - src/**
+  - assets/**
+asar: true
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+publish:
+  provider: github
+  owner: grx613
+  repo: fire-trading-desktop
+  releaseType: draft
+linux:
+  target: [AppImage, deb, rpm]
+  category: Office;Finance
+  executableName: bothub-fire
+  syncDesktopName: true
+  icon: build-res/icon.png
+  synopsis: FiRe Trading charts and alerts
+  description: BotHub FiRe — the FiRe Trading terminal with charts, indicators and drawing, alerts as desktop notifications.
+  desktop:
+    entry:
+      Name: BotHub FiRe
+      Comment: FiRe Trading charts and alerts
+      StartupWMClass: BotHub FiRe
+      Keywords: trading;charts;stocks;crypto;alerts;
+deb:
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0]
+rpm:
+  depends: [gtk3, libnotify, nss, libXScrnSaver, libXtst, xdg-utils, at-spi2-core, libuuid, libsecret]
+win:
+  target: [nsis]
+  executableName: BotHub FiRe
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: BotHub FiRe
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  category: public.app-category.finance
+  # Signing identity comes from the command line: "-" (ad-hoc — Apple Silicon
+  # refuses to start a completely unsigned app) until a Developer ID exists;
+  # with CSC_LINK in CI electron-builder signs for real (ci/release.yml).
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: false

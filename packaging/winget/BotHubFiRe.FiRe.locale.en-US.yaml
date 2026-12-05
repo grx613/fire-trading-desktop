@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: BotHubFiRe.FiRe
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: BotHub FiRe
+PublisherUrl: https://fire.bothub.chat/
+PackageName: BotHub FiRe
+PackageUrl: https://github.com/grx613/fire-trading-desktop
+License: Proprietary
+ShortDescription: FiRe Trading charts, indicators and alerts as desktop notifications.
+Description: |-
+  The desktop app of BotHub FiRe: the FiRe Trading terminal with charts, indicators,
+  drawing tools and scripts, several chart windows, and price and indicator alerts
+  shown as system notifications from the tray.
+Tags:
+  - trading
+  - charts
+  - stocks
+  - crypto
+  - alerts
+ReleaseNotesUrl: https://github.com/grx613/fire-trading-desktop/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

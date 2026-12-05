@@ -1,0 +1,56 @@
+# Snap Store package (name "bothub-fire" — registered by the maintainer with
+# `snapcraft register bothub-fire`). Repacks the .deb of the GitHub release.
+name: bothub-fire
+title: BotHub FiRe
+version: '@VERSION@'
+summary: FiRe Trading charts, indicators and alerts
+description: |
+  The desktop app of BotHub FiRe: the FiRe Trading terminal with charts,
+  indicators, drawing tools and scripts, several chart windows, and alerts
+  as system notifications from the tray. Requires an internet connection.
+website: https://fire.bothub.chat/
+source-code: https://github.com/grx613/fire-trading-desktop
+license: Proprietary
+icon: bothub-fire.png
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  bothub-fire:
+    # Chromium's setuid sandbox cannot work inside a strict snap; the snap
+    # confinement is the sandbox here.
+    command: bin/bothub-fire --no-sandbox
+    extensions: [gnome]
+    desktop: usr/share/applications/bothub-fire.desktop
+    plugs:
+      - browser-support
+      - network
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - unity7
+      - opengl
+      - audio-playback
+    environment:
+      TMPDIR: $XDG_RUNTIME_DIR
+
+parts:
+  bothub-fire:
+    plugin: dump
+    source: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+    source-type: deb
+    source-checksum: sha256/@SHA256_DEB_AMD64@
+    override-prime: |
+      craftctl default
+      rm -f "opt/BotHub FiRe/chrome-sandbox"
+      mkdir -p bin && ln -sf "../opt/BotHub FiRe/bothub-fire" bin/bothub-fire
+      sed -i 's|^Exec=.*|Exec=bothub-fire %U|; s|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' usr/share/applications/bothub-fire.desktop
+    stage-packages:
+      - libnss3
+      - libxss1
+      - libnotify4
+      - libsecret-1-0
