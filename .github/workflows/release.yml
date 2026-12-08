@@ -83,6 +83,22 @@ jobs:
               ;;
           esac
           npx electron-builder "${args[@]}" "${extra[@]}" --publish always
+      - name: No keychain use on macOS (0.1.2)
+        # The app must not touch the login keychain (use-mock-keychain in
+        # src/main.js): otherwise macOS asks for its password on every start
+        # of an unsigned build. Run the self-test, then the keychain must have
+        # no "BotHub FiRe Safe Storage" item.
+        if: matrix.target == 'mac'
+        shell: bash
+        run: |
+          app="$(ls -d dist/mac-arm64/*.app 2>/dev/null | head -1)"
+          [ -n "$app" ] || { echo "::error::no arm64 app in dist/mac-arm64"; exit 1; }
+          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" "$app/Contents/MacOS/BotHub FiRe" || echo "self-test did not pass (the keychain check still counts)"
+          cat "$RUNNER_TEMP/selftest.json" 2>/dev/null || true
+          if security find-generic-password -s "BotHub FiRe Safe Storage" >/dev/null 2>&1; then
+            echo "::error::the app used the login keychain"
+            exit 1
+          fi
 
   packaging:
     # Checksums for users and filled-in manifests for the package managers

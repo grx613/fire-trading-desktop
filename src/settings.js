@@ -10,7 +10,9 @@ import { isInstallId } from './stats.js';
 // Themes of the site (the `theme` cookie of the site; lib/themes.js there)
 export const THEMES = ['aurora', 'aurora-light', 'portfolio', 'space', 'beach', 'forest', 'city', 'bunker', 'excel'];
 
-const DEFAULTS = { lang: null, host: OUR_HOSTS[0], autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true };
+// lastVersion — the version that last ran (0.1.1 did not write it): the app
+// knows it has just been updated (main.js, «one sign-in after the keychain change»)
+const DEFAULTS = { lang: null, host: OUR_HOSTS[0], autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null };
 
 export function normSettings(raw) {
   const s = { ...DEFAULTS };
@@ -22,6 +24,7 @@ export function normSettings(raw) {
   if (THEMES.includes(raw.theme)) s.theme = raw.theme;
   if (isInstallId(raw.installId)) s.installId = raw.installId;
   s.stats = raw.stats !== false;
+  if (typeof raw.lastVersion === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(raw.lastVersion)) s.lastVersion = raw.lastVersion;
   const b = raw.bounds;
   if (b && [b.x, b.y, b.width, b.height].every((v) => Number.isFinite(v)) && b.width >= 400 && b.height >= 300 && b.width <= 20000 && b.height <= 20000) {
     s.bounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height), maximized: b.maximized === true };
@@ -32,9 +35,11 @@ export function normSettings(raw) {
 export function createSettings(dir) {
   const file = path.join(dir, 'fire-settings.json');
   let data;
+  let fresh = false; // no settings file yet: the first run on this computer
   try {
     data = normSettings(JSON.parse(fs.readFileSync(file, 'utf8')));
   } catch {
+    fresh = !fs.existsSync(file);
     data = normSettings(null);
   }
   let timer = null;
@@ -49,6 +54,7 @@ export function createSettings(dir) {
     }, 300);
   };
   return {
+    fresh,
     get: (k) => data[k],
     set(k, v) {
       data = normSettings({ ...data, [k]: v });

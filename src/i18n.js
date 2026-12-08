@@ -22,13 +22,6 @@ const STRINGS = {
     es: 'FiRe sigue funcionando en segundo plano y mostrará las alertas como notificaciones. Ábrelo desde el icono de la bandeja; para salir, usa «Salir» en su menú.',
     fr: 'FiRe continue de tourner en arrière-plan et affichera les alertes en notifications. Rouvrez-le depuis l’icône de la barre ; pour quitter, utilisez « Quitter » dans son menu.',
   },
-  googleTitle: { ru: 'Вход через Google', en: 'Sign in with Google', es: 'Iniciar sesión con Google', fr: 'Connexion avec Google' },
-  googleText: {
-    ru: 'Google не разрешает входить через встроенные окна приложений. Войдите в приложении другим способом (Telegram, Яндекс, VK или фраза) или откройте сайт в браузере.',
-    en: 'Google does not allow signing in from windows embedded in apps. Sign in to the app another way (Telegram, Yandex, VK or your phrase) or open the site in your browser.',
-    es: 'Google no permite iniciar sesión desde ventanas integradas en aplicaciones. Entra en la aplicación de otra forma (Telegram, Yandex, VK o tu frase) o abre el sitio en el navegador.',
-    fr: 'Google n’autorise pas la connexion depuis les fenêtres intégrées aux applications. Connectez-vous autrement dans l’application (Telegram, Yandex, VK ou votre phrase) ou ouvrez le site dans votre navigateur.',
-  },
   openInBrowser: { ru: 'Открыть в браузере', en: 'Open in browser', es: 'Abrir en el navegador', fr: 'Ouvrir dans le navigateur' },
   ok: { ru: 'Понятно', en: 'OK', es: 'Entendido', fr: 'OK' },
   updateReady: {
@@ -98,7 +91,7 @@ const STRINGS = {
   fullscreen: { ru: 'Во весь экран', en: 'Full screen', es: 'Pantalla completa', fr: 'Plein écran' },
   theme: { ru: 'Тема', en: 'Theme', es: 'Tema', fr: 'Thème' },
   zoom: { ru: 'Масштаб', en: 'Zoom', es: 'Zoom', fr: 'Zoom' },
-  signIn: { ru: 'Войти…', en: 'Sign in…', es: 'Iniciar sesión…', fr: 'Se connecter…' },
+  signIn: { ru: 'Войти в окне приложения…', en: 'Sign in in the app window…', es: 'Entrar en la ventana de la aplicación…', fr: 'Se connecter dans la fenêtre de l’application…' },
   signOut: { ru: 'Выйти из аккаунта', en: 'Sign out', es: 'Cerrar sesión', fr: 'Se déconnecter' },
   openSite: { ru: 'Открыть сайт в браузере', en: 'Open the site in browser', es: 'Abrir el sitio en el navegador', fr: 'Ouvrir le site dans le navigateur' },
   howTo: { ru: 'Как пользоваться', en: 'How to use', es: 'Cómo usarlo', fr: 'Mode d’emploi' },
@@ -113,6 +106,49 @@ const STRINGS = {
     es: 'BotHub FiRe {v}: el terminal FiRe Trading para tu ordenador.',
     fr: 'BotHub FiRe {v} — le terminal FiRe Trading pour ordinateur.',
   },
+  // Sections of the window (View menu; the rail on the left is the site's)
+  secTrading: { ru: 'FiRe Trading', en: 'FiRe Trading', es: 'FiRe Trading', fr: 'FiRe Trading' },
+  secNews: { ru: 'Новости', en: 'News', es: 'Noticias', fr: 'Actualités' },
+  secFavorites: { ru: 'Избранное', en: 'Favorites', es: 'Favoritos', fr: 'Favoris' },
+  secAlerts: { ru: 'Оповещения', en: 'Alerts', es: 'Alertas', fr: 'Alertes' },
+  secMe: { ru: 'Я: кабинет и портфель', en: 'Me: account and portfolio', es: 'Yo: cuenta y cartera', fr: 'Moi : compte et portefeuille' },
+  // Sign-in through the system browser (browser-login.js)
+  signInBrowser: { ru: 'Войти через браузер…', en: 'Sign in with the browser…', es: 'Entrar con el navegador…', fr: 'Se connecter via le navigateur…' },
+  loginDone: { ru: 'Вход выполнен', en: 'Signed in', es: 'Sesión iniciada', fr: 'Connecté' },
+  loginFailed: { ru: 'Войти не получилось', en: 'Could not sign in', es: 'No se pudo iniciar sesión', fr: 'Connexion impossible' },
+  loginBackText: {
+    ru: 'Можно вернуться в приложение BotHub FiRe и закрыть эту вкладку.',
+    en: 'You can go back to the BotHub FiRe app and close this tab.',
+    es: 'Puedes volver a la aplicación BotHub FiRe y cerrar esta pestaña.',
+    fr: 'Vous pouvez revenir dans l’application BotHub FiRe et fermer cet onglet.',
+  },
+  loginRetryText: {
+    ru: 'Ссылка устарела или вход отменён. Вернитесь в приложение и нажмите «Войти через браузер» ещё раз.',
+    en: 'The link has expired or the sign-in was cancelled. Go back to the app and choose “Sign in with the browser” again.',
+    es: 'El enlace ha caducado o se canceló el acceso. Vuelve a la aplicación y elige «Entrar con el navegador» de nuevo.',
+    fr: 'Le lien a expiré ou la connexion a été annulée. Revenez dans l’application et choisissez à nouveau « Se connecter via le navigateur ».',
+  },
+  loginWaiting: {
+    ru: 'Продолжите вход в открывшемся браузере. Приложение получит вход само.',
+    en: 'Continue signing in in the browser that just opened. The app will be signed in by itself.',
+    es: 'Continúa el acceso en el navegador que se acaba de abrir. La aplicación iniciará sesión sola.',
+    fr: 'Poursuivez la connexion dans le navigateur qui vient de s’ouvrir. L’application sera connectée d’elle-même.',
+  },
+  loginAs: { ru: 'Вы вошли как {nick}', en: 'Signed in as {nick}', es: 'Sesión iniciada como {nick}', fr: 'Connecté en tant que {nick}' },
+  // After 0.1.1 → 0.1.2 on macOS: the keychain is not used any more, the old session cookie cannot be read
+  relogin: {
+    ru: 'Войдите ещё раз — один раз после обновления',
+    en: 'Please sign in once more — once after the update',
+    es: 'Inicia sesión una vez más, solo tras esta actualización',
+    fr: 'Reconnectez-vous une fois — seulement après cette mise à jour',
+  },
+  reloginText: {
+    ru: 'Приложение больше не спрашивает пароль связки ключей macOS. Из-за этого прежний вход не перенёсся. Войдите через браузер — если вы уже вошли на сайте, это одно нажатие.',
+    en: 'The app no longer asks for your macOS keychain password. Because of that the previous sign-in could not be carried over. Sign in with the browser — if you are signed in on the site already, it takes one click.',
+    es: 'La aplicación ya no pide la contraseña del llavero de macOS. Por eso no se pudo conservar la sesión anterior. Entra con el navegador: si ya has iniciado sesión en el sitio, es un clic.',
+    fr: 'L’application ne demande plus le mot de passe du trousseau macOS. De ce fait, la connexion précédente n’a pas pu être conservée. Connectez-vous via le navigateur — si vous êtes déjà connecté au site, c’est un clic.',
+  },
+  later: { ru: 'Позже', en: 'Later', es: 'Más tarde', fr: 'Plus tard' },
   // Themes of the site
   'theme:aurora': { ru: 'Аврора', en: 'Aurora', es: 'Aurora', fr: 'Aurore' },
   'theme:aurora-light': { ru: 'Аврора светлая', en: 'Aurora Light', es: 'Aurora clara', fr: 'Aurore claire' },

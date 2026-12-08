@@ -20,6 +20,9 @@ import {
   appUrlFor,
   loginUrl,
   sectionUrl,
+  sectionOf,
+  isBrowserLoginStart,
+  APP_SECTIONS,
   shortcutFor,
   siteUrlFor,
   startUrl,
@@ -183,7 +186,9 @@ test('start address: the terminal, language and host checked', () => {
   assert.equal(startUrl(), 'https://fire.bothub.chat/en/app/desktop/trading');
   assert.equal(sectionUrl('trading', 'https://fire.bothub.ru/es/login'), 'https://fire.bothub.ru/es/app/desktop/trading');
   assert.equal(sectionUrl('alerts', 'https://fire.bothub.ru/es/trading'), 'https://fire.bothub.ru/es/alerts');
-  assert.equal(sectionUrl('news', 'https://fire.bothub.chat/fr/trading'), 'https://fire.bothub.chat/fr');
+  assert.equal(sectionUrl('news', 'https://fire.bothub.chat/fr/trading'), 'https://fire.bothub.chat/fr/app/desktop/news');
+  assert.equal(sectionUrl('favorites', TRADING), 'https://fire.bothub.chat/en/app/desktop/favorites');
+  assert.equal(sectionUrl('me', 'https://fire.bothub.chat/en/alerts'), 'https://fire.bothub.chat/en/me');
   assert.equal(sectionUrl('portfolio', 'https://oauth.yandex.ru/x', { lang: 'ru', host: 'fire.bothub.ru' }), 'https://fire.bothub.ru/ru/portfolio');
   assert.equal(sectionUrl('nope', TRADING), null);
 });
@@ -197,7 +202,9 @@ test('shortcuts: Ctrl on Windows/Linux, Cmd on macOS; terminal keys are left alo
   assert.equal(shortcutFor(k('F11'), 'linux'), 'fullscreen');
   assert.equal(shortcutFor(k('1', { control: true }), 'win32'), 'open-trading');
   assert.equal(shortcutFor(k('t', { control: true }), 'win32'), 'new-tab');
-  assert.equal(shortcutFor(k('2', { control: true }), 'win32'), null);
+  assert.equal(shortcutFor(k('2', { control: true }), 'win32'), 'open-news');
+  assert.equal(shortcutFor(k('5', { meta: true }), 'darwin'), 'open-me');
+  assert.equal(shortcutFor(k('6', { control: true }), 'win32'), null);
   assert.equal(shortcutFor(k('=', { control: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('+', { control: true, shift: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('L', { control: true, shift: true }), 'linux'), 'copy-link');
@@ -237,7 +244,9 @@ test('one alert, several windows: one notification; a later repeat passes', () =
 
 test('settings are normalised: foreign host, bad language and bounds dropped', () => {
   const s = normSettings({ lang: 'de', host: 'evil.com', autostart: 'yes', bounds: { x: 0, y: 0, width: 10, height: 10 } });
-  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true });
+  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null });
+  assert.equal(normSettings({ lastVersion: '0.1.2' }).lastVersion, '0.1.2');
+  assert.equal(normSettings({ lastVersion: '../x' }).lastVersion, null);
   assert.equal(normSettings({ theme: 'excel' }).theme, 'excel');
   assert.equal(normSettings({ theme: 'x" onload=' }).theme, null);
   assert.equal(normSettings({ stats: false }).stats, false);
@@ -279,4 +288,27 @@ test('usage statistics: random install number, numbers only, known events, cappe
 
 test('menu: a name for every theme of the site in four languages', () => {
   for (const k of THEMES) for (const l of ['ru', 'en', 'es', 'fr']) assert.ok(rowOf(`theme:${k}`)?.[l], `${k}.${l}`);
+});
+
+test('sections of the app window: the address → section; alerts and the portfolio stay in the app', () => {
+  assert.deepEqual(APP_SECTIONS, ['trading', 'news', 'favorites', 'alerts', 'me']);
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/app/desktop/trading?s=RU:SBER'), 'trading');
+  assert.equal(sectionOf('https://fire.bothub.chat/en/app/desktop/news?kind=blogs'), 'news');
+  assert.equal(sectionOf('https://fire.bothub.ru/es/app/desktop/favorites'), 'favorites');
+  assert.equal(sectionOf('https://fire.bothub.chat/fr/alerts'), 'alerts');
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/me'), 'me');
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/portfolio/abc'), 'me');
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/mexico'), null);
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/news/1-x'), null, 'a story is a site page');
+  assert.equal(sectionOf('https://evil.example/ru/alerts'), null);
+  for (const u of ['https://fire.bothub.chat/ru/alerts', 'https://fire.bothub.chat/en/portfolio', 'https://fire.bothub.chat/ru/app/desktop/news']) {
+    assert.equal(appUrlFor(u), u, u);
+    assert.equal(decideNavigation({ from: TRADING, to: u }).action, 'allow', u);
+  }
+  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/news/123-x' }).action, 'external');
+});
+
+test('sign-in through the system browser: what starts it', () => {
+  for (const u of ['https://fire.bothub.chat/ru/login?app=desktop', 'https://fire.bothub.ru/login?app=desktop&next=%2F', 'https://fire.bothub.chat/en/login/google?next=%2F', 'https://fire.bothub.chat/auth/google/callback']) assert.ok(isBrowserLoginStart(u), u);
+  for (const u of ['https://fire.bothub.chat/ru/login', 'https://fire.bothub.chat/ru/login?app=desktop&state=abc', 'https://fire.bothub.chat/ru/login?app=android', 'https://fire.bothub.chat/login/yandex', 'https://evil.example/login?app=desktop', 'http://fire.bothub.chat/login?app=desktop']) assert.equal(isBrowserLoginStart(u), false, u);
 });

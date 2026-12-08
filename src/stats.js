@@ -11,7 +11,7 @@
 import { randomBytes } from 'node:crypto';
 
 // The same names the site accepts (lib/app-stats.js of the site, APP_EVENTS)
-export const EVENTS = ['launch', 'window', 'tab', 'indicator', 'drawing', 'layout', 'symbol', 'interval', 'tour', 'theme', 'fullscreen', 'login', 'logout', 'external'];
+export const EVENTS = ['launch', 'window', 'tab', 'indicator', 'drawing', 'layout', 'symbol', 'interval', 'tour', 'theme', 'fullscreen', 'login', 'logout', 'external', 'section'];
 // Events a page may report through the bridge (the rest the app counts itself)
 export const PAGE_EVENTS = ['tab', 'indicator', 'drawing', 'layout', 'symbol', 'interval'];
 export const PING_PATH = '/api/app/ping';

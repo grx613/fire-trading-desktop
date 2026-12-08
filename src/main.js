@@ -3,15 +3,19 @@
 // cookie banner, no third-party scripts), a native menu bar, tray, alerts as
 // system notifications while the window is closed, start at login, several
 // chart windows, shortcuts, auto-update, own anonymous usage statistics.
+// Sections next to the terminal (the rail on the left, View menu): News,
+// Favorites, Alerts, Me — they open in a view over the terminal, which stays
+// alive. Sign-in goes through the system browser (browser-login.js).
 //
 // The app holds no copy of the site: the terminal comes from the site's app
 // address (/<lang>/app/desktop/trading); the `fireapp` cookie the app sets in
-// its own cookie jar makes the site draw its sign-in pages bare as well. The
-// other pages of the site (news, forum, markets…) open in the system browser.
+// its own cookie jar makes the site draw its sign-in and section pages bare as
+// well. The other pages of the site (a story, forum, markets…) open in the
+// system browser.
 // What may open in the window, what goes to the system browser and which
 // permissions a page gets is decided by the pure rules in nav-rules.js (tested
 // without Electron).
-import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -37,6 +41,8 @@ import {
   isOurUrl,
   langFromLocale,
   langFromUrl,
+  isBrowserLoginStart,
+  sectionOf,
   sectionUrl,
   shortcutFor,
   startUrl,
@@ -48,6 +54,7 @@ import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_
 import { createAutostart } from './autostart.js';
 import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, parseLatestYml, pickZip, plistInfo, replaceable, swapScript, unpackedOk } from './mac-update.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
+import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
 
 const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -58,6 +65,30 @@ const isMac = process.platform === 'darwin';
 
 const SELFTEST = process.env.FIRE_DESKTOP_SELFTEST || '';
 const CHECK = process.env.FIRE_DESKTOP_CHECK === '1' || Boolean(SELFTEST);
+
+// macOS: no Keychain. Chromium encrypts cookies with a key from the login
+// keychain, and an app without a Developer ID changes its signature with every
+// version — macOS then asks for the keychain password («BotHub FiRe wants to
+// use … Safe Storage») at start and after each update. The mock keychain uses
+// a fixed key instead: the cookies on disk are only obfuscated, like Chromium's
+// own «basic» store on Linux; the files are in the user's own profile folder.
+// Goes away with the Developer ID (README, «Связка ключей macOS»).
+if (isMac) app.commandLine.appendSwitch('use-mock-keychain');
+
+// Was there a session cookie of the site before this start? Read from the
+// cookie database file before Chromium opens it (cookie names are stored in
+// plain text; the values are what cannot be read without the old key). Only
+// to tell «please sign in once more» from «you were never signed in».
+function hadSessionCookie() {
+  for (const f of [path.join(app.getPath('userData'), 'Network', 'Cookies'), path.join(app.getPath('userData'), 'Cookies')]) {
+    try {
+      if (fs.statSync(f).size > 64 * 1024 * 1024) continue;
+      if (fs.readFileSync(f).includes('bd_session')) return true;
+    } catch {}
+  }
+  return false;
+}
+const HAD_SESSION = isMac ? hadSessionCookie() : false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -100,22 +131,114 @@ function start() {
     shell.openExternal(url).catch(() => {});
   };
 
-  const googleDialog = async (win, fromUrl) => {
-    const r = await dialog.showMessageBox(win || undefined, {
-      type: 'info',
-      title: t(lang(), 'googleTitle'),
-      message: t(lang(), 'googleTitle'),
-      detail: t(lang(), 'googleText'),
-      buttons: [t(lang(), 'openInBrowser'), t(lang(), 'ok')],
-      defaultId: 1,
-      cancelId: 1,
-    });
-    if (r.response === 0) openExternal(isOurUrl(fromUrl) ? fromUrl : startUrl({ lang: lang(), host: host() }));
+  // ---------- sections: the terminal stays, the others open in a view over it ----------
+  // win → { view, on }; webContents.id of a section view → its window
+  const sections = new Map();
+  const sectionOwner = new Map();
+  const ownerOf = (contents) => (contents ? BrowserWindow.fromWebContents(contents) || sectionOwner.get(contents.id) || null : null);
+  const isSectionView = (contents) => sectionOwner.has(contents?.id);
+  const activeContents = (win) => {
+    const s = win && sections.get(win);
+    return s?.on ? s.view.webContents : win?.webContents;
   };
+  const layoutSection = (win) => {
+    const s = sections.get(win);
+    if (!s || win.isDestroyed()) return;
+    const [width, height] = win.getContentSize();
+    s.view.setBounds({ x: 0, y: 0, width, height });
+  };
+  function showSection(win, url) {
+    if (!win || win.isDestroyed()) return;
+    let s = sections.get(win);
+    if (!s) {
+      const view = new WebContentsView({ webPreferences: webPrefs() });
+      view.setBackgroundColor('#07080d');
+      win.contentView.addChildView(view);
+      s = { view, on: false };
+      sections.set(win, s);
+      const c = view.webContents;
+      sectionOwner.set(c.id, win);
+      c.on('before-input-event', (e, input) => {
+        if (isMac) return;
+        const action = shortcutFor(input, process.platform);
+        if (!action) return;
+        e.preventDefault();
+        runAction(action, win);
+      });
+      c.on('context-menu', (_e, p) => contextMenu(win, p, c));
+      c.on('did-fail-load', (_e, code, _desc, failed, isMainFrame) => {
+        if (isMainFrame && code !== -3 && isOurUrl(failed)) showOffline(c, failed);
+      });
+      c.on('page-title-updated', (e) => {
+        e.preventDefault();
+        if (s.on) win.setTitle(c.getTitle() || 'BotHub FiRe');
+      });
+      c.on('destroyed', () => sectionOwner.delete(c.id));
+      c.on('dom-ready', () => {
+        if (isOurUrl(c.getURL())) c.insertCSS('.pwa-hide{display:none!important}').catch(() => {});
+      });
+      win.on('resize', () => layoutSection(win));
+      // The view's page is not closed together with the window by itself
+      win.on('closed', () => {
+        sections.delete(win);
+        try {
+          if (!c.isDestroyed()) c.close();
+        } catch {}
+      });
+      if (CHECK) c.setAudioMuted(true);
+    }
+    layoutSection(win);
+    const c = s.view.webContents;
+    if (c.getURL() !== url) c.loadURL(url).catch(() => {});
+    else if (sectionOf(url) === 'favorites' || sectionOf(url) === 'alerts') c.reload();
+    s.view.setVisible(true);
+    s.on = true;
+    c.focus();
+    win.setTitle(c.getTitle() || 'BotHub FiRe');
+    usage.add('section');
+  }
+  function hideSection(win) {
+    const s = win && sections.get(win);
+    if (!s?.on) return;
+    s.view.setVisible(false);
+    s.on = false;
+    win.webContents.focus();
+    win.setTitle(win.webContents.getTitle() || 'BotHub FiRe');
+  }
+  // An address of our site in a window: a section → its place; the terminal → the terminal
+  function openInWindow(win, url) {
+    const sec = sectionOf(url);
+    if (sec && sec !== 'trading') return showSection(win, url);
+    hideSection(win);
+    const inApp = appUrlFor(url);
+    if (inApp && inApp !== win.webContents.getURL() && (sec !== 'trading' || new URL(inApp).search)) win.webContents.loadURL(inApp).catch(() => {});
+  }
 
   const onNavigate = (contents, e, to, kind) => {
     if (e.isMainFrame === false) return; // frames inside our pages (sign-in widgets) live by the page's own rules
     if (offline.has(contents.id) && kind === 'navigate') offline.delete(contents.id);
+    // Sign-in through the system browser: the app's button and Google
+    if (kind === 'navigate' && isBrowserLoginStart(to)) {
+      e.preventDefault();
+      browserLogin();
+      return;
+    }
+    // A section of the app from the rail or a link: the terminal is not reloaded
+    const win = ownerOf(contents);
+    const sec = kind === 'navigate' && win ? sectionOf(to) : null;
+    if (sec) {
+      const fromTerminal = contents === win.webContents;
+      if (fromTerminal && sec !== 'trading') {
+        e.preventDefault();
+        showSection(win, appUrlFor(to));
+        return;
+      }
+      if (!fromTerminal && sec === 'trading') {
+        e.preventDefault();
+        openInWindow(win, to);
+        return;
+      }
+    }
     const from = kind === 'redirect' ? navCur.get(contents.id) || contents.getURL() : contents.getURL();
     const d = decideNavigation({ from, to, authFlow: inAuth(contents.id), redirect: kind === 'redirect' });
     if (d.action === 'allow') {
@@ -140,7 +263,8 @@ function start() {
       // A page of the site, not of the app (history, a missed event): back to the app address
       const inApp = appUrlFor(url);
       if (inApp !== url) {
-        contents.loadURL(inApp || startUrl({ lang: langFromUrl(url) || lang(), host: host() })).catch(() => {});
+        const home = isSectionView(contents) ? sectionUrl('news', url, { lang: lang(), host: host() }) : startUrl({ lang: langFromUrl(url) || lang(), host: host() });
+        contents.loadURL(inApp || home).catch(() => {});
         return;
       }
       const l = langFromUrl(url);
@@ -153,7 +277,7 @@ function start() {
     if (offline.has(contents.id) && url.startsWith('data:text/html')) return;
     if (kind === 'auth' && inAuth(contents.id)) return;
     if (url === 'about:blank') return;
-    contents.loadURL(startUrl({ lang: lang(), host: host() })).catch(() => {});
+    contents.loadURL(isSectionView(contents) ? sectionUrl('news', null, { lang: lang(), host: host() }) : startUrl({ lang: lang(), host: host() })).catch(() => {});
   };
 
   app.on('web-contents-created', (_e, contents) => {
@@ -186,7 +310,7 @@ function start() {
         };
       }
       if (d === 'external') openExternal(url);
-      else if (d === 'google') googleDialog(BrowserWindow.fromWebContents(contents), contents.getURL());
+      else if (d === 'google') browserLogin();
       return { action: 'deny' };
     });
     contents.on('did-create-window', (child) => {
@@ -313,9 +437,12 @@ function start() {
 
   // ---------- actions (shortcuts, menus) ----------
   function runAction(action, win = BrowserWindow.getFocusedWindow() || mainWindow()) {
-    const c = win?.webContents;
+    // The page in front: a section over the terminal or the terminal itself
+    const c = activeContents(win);
     const cur = c?.getURL() || '';
     const fallback = { lang: lang(), host: host() };
+    const sec = /^open-(news|favorites|alerts|me)$/.exec(action);
+    if (sec) return win && showSection(win, sectionUrl(sec[1], cur, fallback));
     switch (action) {
       case 'new-window':
         return showWindow(createWindow(sectionUrl('trading', cur, fallback)));
@@ -340,12 +467,16 @@ function start() {
         return c?.navigationHistory.canGoForward() && c.navigationHistory.goForward();
       case 'new-tab':
         // The «+» of the tab strip (public/trading-host/app.js of the site)
-        return c?.executeJavaScript('window.__trading?.appNewTab?.()', true).catch(() => {});
+        hideSection(win);
+        return win?.webContents.executeJavaScript('window.__trading?.appNewTab?.()', true).catch(() => {});
       case 'open-trading':
-        return c?.loadURL(sectionUrl('trading', cur, fallback)).catch(() => {});
+        hideSection(win);
+        if (win && sectionOf(win.webContents.getURL()) !== 'trading') win.webContents.loadURL(sectionUrl('trading', cur, fallback)).catch(() => {});
+        return;
       case 'how-to':
         usage.add('tour');
-        return c?.executeJavaScript('window.__trading?.tour?.()', true).catch(() => {});
+        hideSection(win);
+        return win?.webContents.executeJavaScript('window.__trading?.tour?.()', true).catch(() => {});
       case 'open-site':
         return openExternal(siteUrlFor(cur, fallback));
       case 'help-scripts':
@@ -355,7 +486,12 @@ function start() {
         return openExternal(sectionUrl('privacy', cur, fallback));
       case 'login':
         usage.add('login');
-        return c?.loadURL(loginUrl(cur, fallback)).catch(() => {});
+        return browserLogin();
+      case 'login-window':
+        // The sign-in page in the window (phrase, Telegram, Yandex, VK; Google — through the browser)
+        usage.add('login');
+        hideSection(win);
+        return win?.webContents.loadURL(loginUrl(win.webContents.getURL(), fallback)).catch(() => {});
       case 'logout':
         return signOut();
       case 'about':
@@ -367,7 +503,7 @@ function start() {
     }
   }
 
-  function contextMenu(win, p) {
+  function contextMenu(win, p, contents = win.webContents) {
     const l = lang();
     const items = [];
     if (p.linkURL && /^https:/.test(p.linkURL)) {
@@ -378,7 +514,7 @@ function start() {
     if (p.isEditable) items.push({ label: t(l, 'cut'), role: 'cut' }, { label: t(l, 'copy'), role: 'copy' }, { label: t(l, 'paste'), role: 'paste' }, { label: t(l, 'selectAll'), role: 'selectAll' });
     else if (p.selectionText) items.push({ label: t(l, 'copy'), role: 'copy' });
     if (!items.length) {
-      const h = win.webContents.navigationHistory;
+      const h = contents.navigationHistory;
       items.push(
         { label: t(l, 'back'), enabled: h.canGoBack(), click: () => h.goBack() },
         { label: t(l, 'forward'), enabled: h.canGoForward(), click: () => h.goForward() },
@@ -442,6 +578,12 @@ function start() {
     const view = {
       label: t(l, 'menuView'),
       submenu: [
+        item('open-trading', t(l, 'secTrading')),
+        item('open-news', t(l, 'secNews')),
+        item('open-favorites', t(l, 'secFavorites')),
+        item('open-alerts', t(l, 'secAlerts')),
+        item('open-me', t(l, 'secMe')),
+        { type: 'separator' },
         item('fullscreen', t(l, 'fullscreen'), isMac ? { accelerator: 'Ctrl+Cmd+F', registerAccelerator: true } : {}),
         {
           label: t(l, 'theme'),
@@ -460,7 +602,7 @@ function start() {
     };
     const account = {
       label: t(l, 'menuAccount'),
-      submenu: [item('login', t(l, 'signIn')), item('logout', t(l, 'signOut')), { type: 'separator' }, item('open-site', t(l, 'openSite'))],
+      submenu: [item('login', t(l, 'signInBrowser')), item('login-window', t(l, 'signIn')), item('logout', t(l, 'signOut')), { type: 'separator' }, item('open-site', t(l, 'openSite'))],
     };
     const help = {
       label: t(l, 'menuHelp'),
@@ -510,12 +652,19 @@ function start() {
       .catch(() => {});
   const appCookies = () => Promise.all(OUR_HOSTS.flatMap((h) => [setCookie(h, APP_COOKIE, PLATFORM), ...(settings.get('theme') ? [setCookie(h, 'theme', settings.get('theme'))] : [])]));
 
+  // Every page of our site the app shows: terminals and section views
+  const reloadOurPages = () => {
+    for (const w of windows) {
+      for (const c of [w.webContents, sections.get(w)?.view.webContents]) if (c && !c.isDestroyed() && isOurUrl(c.getURL())) c.reload();
+    }
+  };
+
   async function setTheme(k) {
     if (!THEMES.includes(k)) return;
     settings.set('theme', k);
     usage.add('theme');
     await Promise.all(OUR_HOSTS.map((h) => setCookie(h, 'theme', k)));
-    for (const w of windows) if (isOurUrl(w.webContents.getURL())) w.webContents.reload();
+    reloadOurPages();
     rebuildMenus();
   }
 
@@ -526,7 +675,79 @@ function start() {
     usage.add('logout');
     const ses = session.defaultSession;
     await Promise.all(OUR_HOSTS.map((h) => ses.cookies.remove(`https://${h}/`, 'bd_session').catch(() => {})));
-    for (const w of windows) if (isOurUrl(w.webContents.getURL())) w.webContents.reload();
+    reloadOurPages();
+  }
+
+  // ---------- sign-in through the system browser (browser-login.js) ----------
+  // One flow at a time: a new press starts over (the old loopback closes).
+  let loginFlow = null;
+  const esc2 = (x) => String(x).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const loginPage = (ok) => {
+    const l = lang();
+    return `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><title>BotHub FiRe</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}</style></head><body><div><h1>${esc2(t(l, ok ? 'loginDone' : 'loginFailed'))}</h1><p>${esc2(t(l, ok ? 'loginBackText' : 'loginRetryText'))}</p></div></body></html>`;
+  };
+  async function redeemCode(h, p, code) {
+    const ses = session.defaultSession;
+    const res = await ses.fetch(`https://${h}${LOGIN_PATH_API}`, {
+      method: 'POST',
+      headers: { [HEADER]: headerValue(app.getVersion()), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, verifier: p.verifier, state: p.state }),
+    });
+    const cookie = res.ok ? sessionCookieOf(await res.json(), h) : null;
+    if (!cookie) return null;
+    await ses.cookies.set(cookie);
+    return cookie;
+  }
+  let loginStarting = false;
+  async function browserLogin() {
+    if (loginStarting) return;
+    loginStarting = true;
+    usage.add('login');
+    loginFlow?.close();
+    loginFlow = null;
+    const h = host();
+    const p = newPkce();
+    let nick = '';
+    try {
+      loginFlow = await listenForCode({
+        state: p.state,
+        page: loginPage,
+        onCode: async (code) => {
+          const ok = Boolean(await redeemCode(h, p, code).catch(() => null));
+          if (ok) {
+            loginFlow = null;
+            reloadOurPages();
+            const win = showWindow();
+            if (isMac) app.focus({ steal: true });
+            else win?.focus();
+            try {
+              const me = await (await session.defaultSession.fetch(`https://${h}/api/app/me`, { credentials: 'include' })).json();
+              nick = String(me?.nick || '');
+            } catch {}
+            if (Notification.isSupported()) new Notification({ title: 'BotHub FiRe', body: nick ? t(lang(), 'loginAs', { nick }) : t(lang(), 'loginDone'), icon: iconPath('icon-192.png') }).show();
+          }
+          return ok;
+        },
+      });
+    } catch {
+      return;
+    } finally {
+      loginStarting = false;
+    }
+    openExternal(browserLoginUrl({ host: h, lang: lang(), state: p.state, challenge: p.challenge, port: loginFlow.port }));
+    if (Notification.isSupported()) new Notification({ title: 'BotHub FiRe', body: t(lang(), 'loginWaiting'), icon: iconPath('icon-192.png') }).show();
+  }
+
+  // 0.1.1 → 0.1.2 on macOS: the cookies were encrypted with the keychain key,
+  // the mock keychain cannot read them — the session is lost once. Say so and
+  // offer the browser sign-in (one click when the browser is signed in).
+  async function reloginNotice() {
+    if (!isMac || settings.fresh || settings.get('lastVersion') || !HAD_SESSION) return;
+    const has = await session.defaultSession.cookies.get({ name: 'bd_session' }).catch(() => []);
+    if (has.length) return;
+    const l = lang();
+    const r = await dialog.showMessageBox(mainWindow() || undefined, { type: 'info', message: t(l, 'relogin'), detail: t(l, 'reloginText'), buttons: [t(l, 'signInBrowser'), t(l, 'later')], defaultId: 0, cancelId: 1 });
+    if (r.response === 0) browserLogin();
   }
 
   // ---------- own usage statistics (stats.js) ----------
@@ -568,6 +789,8 @@ function start() {
       const cur = w.webContents.getURL();
       const u = isOurUrl(cur) ? cur.replace(/^https:\/\/[^/]+/, `https://${h}`) : startUrl({ lang: lang(), host: h });
       w.webContents.loadURL(u).catch(() => {});
+      const sc = sections.get(w)?.view.webContents;
+      if (sc && isOurUrl(sc.getURL())) sc.loadURL(sc.getURL().replace(/^https:\/\/[^/]+/, `https://${h}`)).catch(() => {});
     }
     rebuildMenus();
   }
@@ -601,7 +824,7 @@ function start() {
     const href = isOurUrl(o.href) ? o.href : null;
     n.on('click', () => {
       const win = showWindow();
-      if (href) win.webContents.loadURL(href).catch(() => {});
+      if (href) openInWindow(win, href);
     });
     n.on('close', () => o.tag && shown.get(o.tag) === n && shown.delete(o.tag));
     if (o.tag) {
@@ -823,6 +1046,11 @@ function start() {
       const win = createWindow(startUrl({ lang: lang(), host: host() }), { hidden });
       if (SELFTEST) runSelftest(win);
       else {
+        win.webContents.once('did-finish-load', () => {
+          reloginNotice()
+            .catch(() => {})
+            .finally(() => settings.set('lastVersion', app.getVersion()));
+        });
         setTimeout(() => checkUpdates(false), 15000);
         setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
         setTimeout(() => ping(true), 5000);
@@ -851,8 +1079,22 @@ function start() {
           );
           const img = await win.webContents.capturePage();
           fs.writeFileSync(out.replace(/\.json$/, '') + '.png', img.toPNG());
+          // The News section over the terminal (reported, not required: an older site has no such page)
+          let sectionsCheck = null;
+          try {
+            showSection(win, sectionUrl('news', page.url, { lang: lang(), host: host() }));
+            const vc = sections.get(win).view.webContents;
+            await new Promise((r) => {
+              vc.once('did-finish-load', r);
+              setTimeout(r, 20000);
+            });
+            sectionsCheck = await vc.executeJavaScript(`({ url: location.href, feed: Boolean(document.querySelector('.app-feed')), rail: Boolean(document.querySelector('.app-rail')), siteHeader: Boolean(document.querySelector('.site-head, .cb')) })`);
+            fs.writeFileSync(out.replace(/\.json$/, '') + '-news.png', (await vc.capturePage()).toPNG());
+          } catch (err) {
+            sectionsCheck = { error: String(err?.message || err) };
+          }
           clearTimeout(fail);
-          finish({ ok: page.terminal && page.appMode === 'desktop' && !page.siteHeader && !page.externalScripts.length && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page });
+          finish({ ok: page.terminal && page.appMode === 'desktop' && !page.siteHeader && !page.externalScripts.length && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page, sections: sectionsCheck });
         } catch (err) {
           clearTimeout(fail);
           finish({ ok: false, error: String(err?.message || err) });

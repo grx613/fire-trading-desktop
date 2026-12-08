@@ -1,8 +1,9 @@
 # Homebrew cask for the own tap grx613/homebrew-tap (file Casks/bothub-fire.rb).
 # Install: brew install --cask grx613/tap/bothub-fire
-# The main homebrew/cask repository does not take unsigned apps; when the build
-# is signed and notarized, the postflight below goes away and the cask can be
-# offered there.
+# Same form as the tap (commit e79f8001): no `verified:` and a symbol in
+# `depends_on macos:` (both gave deprecation warnings on install). No postflight
+# that strips the quarantine flag: the person opens the unsigned app once
+# (caveats). The main homebrew/cask repository does not take unsigned apps.
 cask "bothub-fire" do
   arch arm: "arm64", intel: "x64"
 
@@ -10,10 +11,9 @@ cask "bothub-fire" do
   sha256 arm:   "@SHA256_MAC_ARM64@",
          intel: "@SHA256_MAC_X64@"
 
-  url "https://github.com/grx613/fire-trading-desktop/releases/download/v#{version}/BotHub-FiRe-#{version}-mac-#{arch}.dmg",
-      verified: "github.com/grx613/fire-trading-desktop/"
+  url "https://github.com/grx613/fire-trading-desktop/releases/download/v#{version}/BotHub-FiRe-#{version}-mac-#{arch}.dmg"
   name "BotHub FiRe"
-  desc "FiRe Trading charts, indicators and alerts as desktop notifications"
+  desc "FiRe Trading: charts, indicators, drawings and alerts"
   homepage "https://fire.bothub.chat/"
 
   livecheck do
@@ -21,16 +21,10 @@ cask "bothub-fire" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :monterey"
+  auto_updates true
+  depends_on macos: :monterey
 
   app "BotHub FiRe.app"
-
-  # Not signed with a Developer ID yet: without this macOS says the app "is
-  # damaged" and will not open it.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/BotHub FiRe.app"]
-  end
 
   zap trash: [
     "~/Library/Application Support/BotHub FiRe",
@@ -38,4 +32,11 @@ cask "bothub-fire" do
     "~/Library/Preferences/chat.bothub.fire.plist",
     "~/Library/Saved Application State/chat.bothub.fire.savedState",
   ]
+
+  caveats <<~EOS
+    BotHub FiRe is not yet signed with an Apple Developer ID.
+    On first launch, right-click the app in Applications and choose "Open",
+    or allow it in System Settings → Privacy & Security → "Open Anyway".
+    The app updates itself (Help → Check for updates).
+  EOS
 end

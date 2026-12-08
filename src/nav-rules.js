@@ -65,14 +65,16 @@ export function classifyUrl(u) {
 const LOGIN_PATH = /^\/(?:(?:ru|en|es|fr)\/)?(?:login|register|me|auth)(?:\/|$)/;
 
 // The app is a product of its own, not a copy of the site. Inside its window
-// live only: the app terminal (/<lang>/app/desktop/…), the sign-in pages (the
-// site draws them bare for the app — the `fireapp` cookie) and /api/… (files
-// the terminal saves). Every other page of the site (news, forum, markets…)
-// opens in the system browser.
+// live only: the app pages (/<lang>/app/desktop/… — the terminal, the news feed,
+// favourites), the app sections that are site pages drawn bare for the app
+// (alerts, the account and the portfolio — the `fireapp` cookie), the sign-in
+// pages and /api/… (files the terminal saves). Every other page of the site
+// (a news story, forum, markets…) opens in the system browser.
 export const PLATFORM = 'desktop';
 export const APP_COOKIE = 'fireapp';
 const APP_PATH = /^\/(?:(?:ru|en|es|fr)\/)?app\/desktop(?:\/|$)/;
 const IN_APP = /^\/(?:api\/|logout$)/;
+const SECTION_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:alerts|portfolio)(?:\/|$)/;
 // The site's terminal and a shared chart: the same thing in the app terminal
 const SITE_TRADING = /^\/(?:(ru|en|es|fr)\/)?trading\/?$/;
 const SITE_SHARED = /^\/(?:(ru|en|es|fr)\/)?trading\/s\/([A-Za-z0-9_-]{1,40})\/?$/;
@@ -87,7 +89,7 @@ export function appUrlFor(u) {
   if (!isOurUrl(u)) return null;
   const url = parse(u);
   const p = url.pathname;
-  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p)) return url.href;
+  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p) || SECTION_PAGES.test(p)) return url.href;
   let m = SITE_TRADING.exec(p);
   if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading${url.search}`;
   m = SITE_SHARED.exec(p);
@@ -205,17 +207,58 @@ export function loginUrl(current, fallback = {}) {
 }
 
 /**
- * A section of the site in the current language: the language and host follow
- * the page. 'trading' — the app terminal; the others are site pages for the
- * system browser.
+ * A section in the current language: the language and host follow the page.
+ * The app sections (APP_SECTIONS: trading, news, favorites, alerts, me) and the
+ * portfolio open in the app window; feedback, help and privacy are site pages
+ * for the system browser.
  */
 export function sectionUrl(section, current, fallback = {}) {
-  const paths = { trading: `app/${PLATFORM}/trading`, alerts: 'alerts', news: '', portfolio: 'portfolio', feedback: 'feedback', help: 'trading/custom-indicators', privacy: 'privacy' };
+  const paths = {
+    trading: `app/${PLATFORM}/trading`,
+    news: `app/${PLATFORM}/news`,
+    favorites: `app/${PLATFORM}/favorites`,
+    alerts: 'alerts',
+    me: 'me',
+    portfolio: 'portfolio',
+    feedback: 'feedback',
+    help: 'trading/custom-indicators',
+    privacy: 'privacy',
+  };
   if (!(section in paths)) return null;
   const cur = isOurUrl(current) ? parse(current) : null;
   const host = cur ? cur.hostname : OUR_HOSTS.includes(fallback.host) ? fallback.host : DEFAULT_HOST;
   const lang = langFromUrl(current) || (LANGS.includes(fallback.lang) ? fallback.lang : 'en');
   return `https://${host}/${lang}${paths[section] ? `/${paths[section]}` : ''}`;
+}
+
+// Sections of the app window (the rail on the left is drawn by the site,
+// lib/app-rail.js there): the terminal stays alive, the other sections open in
+// a view over it (main.js).
+export const APP_SECTIONS = ['trading', 'news', 'favorites', 'alerts', 'me'];
+
+/** The app section of an address of our site ('trading', 'news', …) or null. */
+export function sectionOf(u) {
+  if (!isOurUrl(u)) return null;
+  const p = parse(u).pathname.replace(/^\/(?:ru|en|es|fr)(?=\/|$)/, '') || '/';
+  const m = /^\/app\/desktop\/(trading|news|favorites)\/?$/.exec(p);
+  if (m) return m[1];
+  if (/^\/alerts(?:\/|$)/.test(p)) return 'alerts';
+  if (/^\/(?:me|portfolio)(?:\/|$)/.test(p)) return 'me';
+  return null;
+}
+
+/**
+ * The start of a sign-in that must go through the system browser
+ * (browser-login.js): the «Sign in with the browser» link of the app's sign-in
+ * page (/login?app=desktop without a state) and the Google button
+ * (/login/google, /auth/google…: Google refuses embedded windows).
+ */
+export function isBrowserLoginStart(u) {
+  if (!isOurUrl(u)) return false;
+  const url = parse(u);
+  const p = url.pathname.replace(/^\/(?:ru|en|es|fr)(?=\/|$)/, '');
+  if (p === '/login' && url.searchParams.get('app') === PLATFORM && !url.searchParams.has('state')) return true;
+  return /^\/(?:login|auth)\/google(?:\/|$)/.test(p);
 }
 
 // App shortcuts. They avoid the keys of the terminal itself (letters and digits
@@ -237,6 +280,10 @@ export const SHORTCUTS = [
   { action: 'forward', key: ']', mod: true },
   { action: 'new-tab', key: 't', mod: true },
   { action: 'open-trading', key: '1', mod: true },
+  { action: 'open-news', key: '2', mod: true },
+  { action: 'open-favorites', key: '3', mod: true },
+  { action: 'open-alerts', key: '4', mod: true },
+  { action: 'open-me', key: '5', mod: true },
   { action: 'copy-link', key: 'l', mod: true, shift: true },
 ];
 
