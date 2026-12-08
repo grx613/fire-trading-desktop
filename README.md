@@ -118,10 +118,10 @@ xattr -dr com.apple.quarantine "/Applications/FiRe Trading.app"
 
 Шаблоны — `packaging/`, заполняет их `node scripts/manifests.mjs --dir <папка с файлами выпуска> --out <папка>` (версия, дата, SHA-256; без `--partial` пропуск — ошибка). Workflow выпуска делает это сам — артефакт `packaging-v…`. Отправка в каталоги — вручную, по шагам ниже.
 
-**Homebrew (свой tap)** — `packaging/homebrew/bothub-fire.rb`. В основной `homebrew/cask` неподписанные приложения не принимают.
+**Homebrew (свой tap)** — `packaging/homebrew/fire-trading.rb` (токен `fire-trading` с 0.1.3; до него был `bothub-fire` — в корне tap лежит `cask_renames.json` `{"bothub-fire": "fire-trading"}`, по нему `brew update` сам переводит старые установки на новый токен). В основной `homebrew/cask` неподписанные приложения не принимают.
 1. Создать репозиторий `homebrew-tap` у того же владельца.
-2. Положить заполненный файл в `Casks/bothub-fire.rb`, закоммитить.
-3. Установка: `brew install --cask grx613/tap/bothub-fire`. Карантин cask не снимает (без `postflight`): первый запуск — правой кнопкой → «Открыть», подсказка — в `caveats`. `auto_updates true`: дальше приложение обновляется само, `brew upgrade` его не трогает. Без `verified:` у `url` и с символом в `depends_on macos: :monterey` (строка `">= :monterey"` и `verified:` давали при установке предупреждения об устаревшем, 08.12.2026). Новая версия — обновить файл в tap.
+2. Положить заполненный файл в `Casks/fire-trading.rb`, закоммитить. `cask_renames.json` не удалять.
+3. Установка: `brew install --cask grx613/tap/fire-trading`. Карантин cask не снимает (без `postflight`): первый запуск — правой кнопкой → «Открыть», подсказка — в `caveats`. `auto_updates true`: дальше приложение обновляется само, `brew upgrade` его не трогает. Без `verified:` у `url` и с символом в `depends_on macos: :monterey` (строка `">= :monterey"` и `verified:` давали при установке предупреждения об устаревшем, 08.12.2026). Новая версия — обновить файл в tap.
 
 **winget** — `packaging/winget/` (три файла манифеста 1.6).
 1. Проверка: `winget validate --manifest <папка>` и `winget install --manifest <папка>` на Windows.

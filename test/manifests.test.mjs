@@ -28,7 +28,7 @@ test('every template is filled completely by a full release', () => {
   for (const k of Object.keys(artifactNames('0.1.0'))) vars[k] = 'a'.repeat(64);
   const files = listTemplates();
   let urls = 0;
-  for (const want of ['homebrew/bothub-fire.rb', 'winget/BotHubFiRe.FiRe.installer.yaml', 'aur/PKGBUILD', 'aur/.SRCINFO', 'flathub/chat.bothub.fire.yml', 'snap/snapcraft.yaml']) {
+  for (const want of ['homebrew/fire-trading.rb', 'winget/BotHubFiRe.FiRe.installer.yaml', 'aur/PKGBUILD', 'aur/.SRCINFO', 'flathub/chat.bothub.fire.yml', 'snap/snapcraft.yaml']) {
     assert.ok(files.includes(want), want);
   }
   for (const f of files) {
@@ -56,7 +56,7 @@ test('template paths use "/" on Windows too', () => {
   } finally {
     path.relative = relative;
   }
-  assert.ok(posix.includes('homebrew/bothub-fire.rb'));
+  assert.ok(posix.includes('homebrew/fire-trading.rb'));
   assert.ok(posix.every((f) => !f.includes('\\')), posix.join(' '));
 });
 

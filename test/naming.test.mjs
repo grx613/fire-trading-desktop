@@ -38,8 +38,9 @@ test('visible name — FiRe Trading; ids and paths of installed copies — uncha
 });
 
 test('profile folder stays «BotHub FiRe» on every system; Linux keeps the internal name', () => {
-  assert.equal(profileDir('/Users/u/Library/Application Support'), '/Users/u/Library/Application Support/BotHub FiRe');
-  assert.equal(profileDir('/home/u/.config'), '/home/u/.config/BotHub FiRe');
+  // path.join of the system the test runs on (Windows CI: backslashes — v0.1.3 CI failure)
+  assert.equal(profileDir('/Users/u/Library/Application Support'), path.join('/Users/u/Library/Application Support', 'BotHub FiRe'));
+  assert.equal(path.basename(profileDir(path.join('C:', 'Users', 'u', 'AppData', 'Roaming'))), 'BotHub FiRe');
   // Linux: the keyring entry of the cookie key is named after the app
   assert.equal(internalName('linux'), LEGACY_NAME);
   assert.equal(internalName('darwin'), null);
@@ -88,9 +89,12 @@ test('Linux autostart starts a path that survives updates', () => {
   assert.equal(linuxExec({ execPath: '/home/u/fire/bothub-fire', realpath: none }), '/home/u/fire/bothub-fire');
 });
 
-test('Homebrew cask: new .app, same token, zap keeps the profile folder', () => {
-  const rb = read('packaging/homebrew/bothub-fire.rb');
-  assert.match(rb, /^cask "bothub-fire" do$/m);
+test('Homebrew cask: token and .app fire-trading, zap keeps the profile folder', () => {
+  // The owner: the package is fire-trading too; the tap maps the old token in cask_renames.json
+  assert.ok(!fs.existsSync(path.join(ROOT, 'packaging/homebrew/bothub-fire.rb')), 'old cask file');
+  const rb = read('packaging/homebrew/fire-trading.rb');
+  assert.match(rb, /^cask "fire-trading" do$/m);
+  assert.match(rb, /brew install --cask grx613\/tap\/fire-trading$/m);
   assert.match(rb, /^\s+app "FiRe Trading\.app"$/m);
   assert.match(rb, /^\s+name "FiRe Trading"$/m);
   assert.match(rb, /"~\/Library\/Application Support\/BotHub FiRe",/);

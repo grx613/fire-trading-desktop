@@ -1,13 +1,15 @@
-# Homebrew cask for the own tap grx613/homebrew-tap (file Casks/bothub-fire.rb).
-# Install: brew install --cask grx613/tap/bothub-fire
-# The app is «FiRe Trading.app» since 0.1.3 (up to 0.1.2 «BotHub FiRe.app»); the
-# token stays bothub-fire, the profile folder stays «BotHub FiRe» (the app keeps
-# it on purpose, so zap lists it), logs moved with the name — zap lists both.
+# Homebrew cask for the own tap grx613/homebrew-tap (file Casks/fire-trading.rb).
+# Install: brew install --cask grx613/tap/fire-trading
+# The app is «FiRe Trading.app» since 0.1.3 (up to 0.1.2 «BotHub FiRe.app»). The
+# token was bothub-fire up to 0.1.2: cask_renames.json in the tap root maps
+# "bothub-fire" → "fire-trading", so brew moves existing installs itself. The
+# profile folder stays «BotHub FiRe» (the app keeps it on purpose, so zap lists
+# it), logs moved with the name — zap lists both.
 # Same form as the tap (commit e79f8001): no `verified:` and a symbol in
 # `depends_on macos:` (both gave deprecation warnings on install). No postflight
 # that strips the quarantine flag: the person opens the unsigned app once
 # (caveats). The main homebrew/cask repository does not take unsigned apps.
-cask "bothub-fire" do
+cask "fire-trading" do
   arch arm: "arm64", intel: "x64"
 
   version "@VERSION@"
