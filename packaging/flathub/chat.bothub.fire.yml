@@ -25,7 +25,7 @@ modules:
     sources:
       - type: file
         dest-filename: bothub-fire.deb
-        url: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+        url: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/FiRe-Trading-@VERSION@-linux-amd64.deb
         sha256: '@SHA256_DEB_AMD64@'
         only-arches: [x86_64]
       - type: file
@@ -39,7 +39,7 @@ modules:
     build-commands:
       - bsdtar -xf bothub-fire.deb data.tar.xz
       - tar -xf data.tar.xz
-      - mv "opt/BotHub FiRe" /app/fire
+      - mv "opt/FiRe Trading" /app/fire
       - rm -f /app/fire/chrome-sandbox
       - install -Dm755 bothub-fire.sh /app/bin/bothub-fire
       - install -Dm644 chat.bothub.fire.desktop /app/share/applications/chat.bothub.fire.desktop

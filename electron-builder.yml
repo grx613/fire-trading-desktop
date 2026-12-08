@@ -1,11 +1,15 @@
-# Builds of BotHub FiRe for the desktop (electron-builder).
+# Builds of FiRe Trading for the desktop (electron-builder). The app is
+# «FiRe Trading» since 0.1.3 (up to 0.1.2 «BotHub FiRe»): appId, the package
+# name «bothub-fire» and the Windows .exe name stay the same, so updates,
+# shortcuts and start at login keep working; the profile folder stays
+# «BotHub FiRe» (src/profile.js). README, «Имя приложения: FiRe Trading».
 # Linux: AppImage, deb, rpm. Windows: NSIS installer. macOS: dmg + zip, Apple
 # Silicon and Intel. Signing is off until the certificates exist: see README,
 # "Signing". Releases and the update feed: GitHub Releases of grx613/fire-trading-desktop.
 appId: chat.bothub.fire
-productName: BotHub FiRe
+productName: FiRe Trading
 copyright: BotHub FiRe
-artifactName: BotHub-FiRe-${version}-${os}-${arch}.${ext}
+artifactName: FiRe-Trading-${version}-${os}-${arch}.${ext}
 directories:
   output: dist
   buildResources: build-res
@@ -34,11 +38,12 @@ linux:
   syncDesktopName: true
   icon: build-res/icon.png
   synopsis: FiRe Trading charts and alerts
-  description: BotHub FiRe — the FiRe Trading terminal with charts, indicators and drawing, alerts as desktop notifications.
+  description: FiRe Trading by BotHub FiRe — the trading terminal with charts, indicators and drawing, alerts as desktop notifications.
   desktop:
     entry:
-      Name: BotHub FiRe
+      Name: FiRe Trading
       Comment: FiRe Trading charts and alerts
+      # the window class is the internal name, «BotHub FiRe» on Linux (src/profile.js)
       StartupWMClass: BotHub FiRe
       Keywords: trading;charts;stocks;crypto;alerts;
 deb:
@@ -47,6 +52,8 @@ rpm:
   depends: [gtk3, libnotify, nss, libXScrnSaver, libXtst, xdg-utils, at-spi2-core, libuuid, libsecret]
 win:
   target: [nsis]
+  # the .exe keeps its 0.1.2 name: the installer then renames the Start menu and
+  # desktop shortcuts in place on update, and taskbar pins keep pointing at it
   executableName: BotHub FiRe
   signAndEditExecutable: true
 nsis:
@@ -54,7 +61,7 @@ nsis:
   perMachine: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
-  shortcutName: BotHub FiRe
+  shortcutName: FiRe Trading
 mac:
   target:
     - target: dmg

@@ -1,4 +1,4 @@
-# Builds of BotHub FiRe on a version tag (vX.Y.Z): macOS (Apple Silicon and
+# Builds of FiRe Trading on a version tag (vX.Y.Z): macOS (Apple Silicon and
 # Intel), Windows and Linux. The files go to a DRAFT GitHub Release of this
 # repository — nothing is visible to users or to the in-app updater until the
 # draft is published by hand (README, "Release").
@@ -87,18 +87,20 @@ jobs:
         # The app must not touch the login keychain (use-mock-keychain in
         # src/main.js): otherwise macOS asks for its password on every start
         # of an unsigned build. Run the self-test, then the keychain must have
-        # no "BotHub FiRe Safe Storage" item.
+        # no "<name> Safe Storage" item (the old and the new name).
         if: matrix.target == 'mac'
         shell: bash
         run: |
           app="$(ls -d dist/mac-arm64/*.app 2>/dev/null | head -1)"
           [ -n "$app" ] || { echo "::error::no arm64 app in dist/mac-arm64"; exit 1; }
-          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" "$app/Contents/MacOS/BotHub FiRe" || echo "self-test did not pass (the keychain check still counts)"
+          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" "$app/Contents/MacOS/FiRe Trading" || echo "self-test did not pass (the keychain check still counts)"
           cat "$RUNNER_TEMP/selftest.json" 2>/dev/null || true
-          if security find-generic-password -s "BotHub FiRe Safe Storage" >/dev/null 2>&1; then
-            echo "::error::the app used the login keychain"
-            exit 1
-          fi
+          for n in "FiRe Trading" "BotHub FiRe"; do
+            if security find-generic-password -s "$n Safe Storage" >/dev/null 2>&1; then
+              echo "::error::the app used the login keychain ($n Safe Storage)"
+              exit 1
+            fi
+          done
 
   packaging:
     # Checksums for users and filled-in manifests for the package managers
@@ -121,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          (cd dist && sha256sum BotHub-FiRe-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd dist && sha256sum FiRe-Trading-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
           gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --clobber
       - run: node scripts/manifests.mjs --dir dist --out dist/packaging
       - uses: actions/upload-artifact@v7

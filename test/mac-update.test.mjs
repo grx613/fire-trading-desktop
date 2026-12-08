@@ -12,14 +12,21 @@ import {
   hashMatches,
   isAllowedUpdateUrl,
   isNewer,
+  LEGACY_BUNDLE,
+  legacyRemovable,
+  legacySibling,
+  ownBundleName,
   parseLatestYml,
   pickZip,
   plistInfo,
   releaseAssetUrl,
+  renamePlan,
+  renameScript,
   replaceable,
   sha512Of,
   swapScript,
   unpackedOk,
+  updateTarget,
 } from '../src/mac-update.js';
 
 const H = (s) => createHash('sha512').update(s).digest('base64');
@@ -136,4 +143,83 @@ test('the swap script: waits for the app, keeps the old one until the new one is
   assert.throws(() => swapScript({ pid: 0, oldApp: '/a', newApp: '/b', backup: '/c' }));
   assert.throws(() => swapScript({ pid: 1, oldApp: 'relative', newApp: '/b', backup: '/c' }));
   assert.throws(() => swapScript({ pid: 1, oldApp: '/a\nrm -rf /', newApp: '/b', backup: '/c' }));
+});
+
+// The rename of 0.1.3 («BotHub FiRe.app» → «FiRe Trading.app»): the update from
+// 0.1.2 (its own swap script) puts 0.1.3 at the old path; one app must remain,
+// under the new name, and the pinned/login copy must not be lost.
+const OLD = '/Applications/BotHub FiRe.app';
+const NEW = '/Applications/FiRe Trading.app';
+const OLD_EXE = `${OLD}/Contents/MacOS/FiRe Trading`;
+const NEW_EXE = `${NEW}/Contents/MacOS/FiRe Trading`;
+
+test('rename: the app knows its own .app name from its executable', () => {
+  assert.equal(LEGACY_BUNDLE, 'BotHub FiRe.app');
+  assert.equal(ownBundleName(OLD_EXE), 'FiRe Trading.app');
+  assert.equal(ownBundleName(NEW_EXE), 'FiRe Trading.app');
+  assert.equal(ownBundleName('/usr/bin/node'), null);
+});
+
+test('rename: 0.1.3 started from «BotHub FiRe.app» takes its own name after quitting', () => {
+  assert.deepEqual(renamePlan(OLD_EXE, { writable: true }), { from: OLD, to: NEW });
+  // Already named so, cannot write, from the disk image, translocated — nothing
+  assert.equal(renamePlan(NEW_EXE, { writable: true }), null);
+  assert.equal(renamePlan(OLD_EXE, { writable: false }), null);
+  assert.equal(renamePlan('/Volumes/FiRe Trading 0.1.3/FiRe Trading.app/Contents/MacOS/FiRe Trading', { writable: true }), null);
+  assert.equal(renamePlan(`/private/var/folders/x/T/AppTranslocation/A/d/BotHub FiRe.app/Contents/MacOS/FiRe Trading`, { writable: true }), null);
+  // «FiRe Trading.app» is there already (dragged from the disk image) — no overwrite
+  assert.equal(renamePlan(OLD_EXE, { writable: true, exists: (p) => p === NEW }), null);
+  // An app installed elsewhere keeps its folder
+  assert.deepEqual(renamePlan('/Users/u/Apps/BotHub FiRe.app/Contents/MacOS/FiRe Trading', { writable: true }), { from: '/Users/u/Apps/BotHub FiRe.app', to: '/Users/u/Apps/FiRe Trading.app' });
+});
+
+test('rename script: waits for the app, renames only if the new name is free, does not relaunch', () => {
+  const s = renameScript({ pid: 77, from: OLD, to: NEW });
+  assert.match(s, /kill -0 77/);
+  assert.match(s, /\[ -e '\/Applications\/FiRe Trading\.app' \] && exit 0/);
+  assert.match(s, /mv '\/Applications\/BotHub FiRe\.app' '\/Applications\/FiRe Trading\.app'/);
+  assert.doesNotMatch(s, /\bopen\b/);
+  assert.ok(s.indexOf('kill -0') < s.indexOf('mv '), 'waits first');
+  assert.throws(() => renameScript({ pid: 1, from: OLD, to: '/Users/u/FiRe Trading.app' }), /path/, 'same folder only');
+  assert.throws(() => renameScript({ pid: 1, from: OLD, to: OLD }), /path/);
+  assert.throws(() => renameScript({ pid: 1, from: OLD, to: '/Applications/x\n.app' }), /path/);
+  assert.throws(() => renameScript({ pid: 0, from: OLD, to: NEW }), /pid/);
+});
+
+test('update target: the new app lands under its own name, the old folder goes', () => {
+  assert.equal(updateTarget(OLD, 'FiRe Trading.app'), NEW);
+  assert.equal(updateTarget(NEW, 'FiRe Trading.app'), NEW);
+  // The name is taken by another copy — in place, nothing overwritten
+  assert.equal(updateTarget(OLD, 'FiRe Trading.app', { exists: (p) => p === NEW }), OLD);
+  assert.equal(updateTarget(OLD, '../evil.app'), OLD);
+  assert.equal(updateTarget(OLD, '.hidden.app'), OLD);
+  const s = swapScript({ pid: 9, oldApp: OLD, newApp: '/tmp/u/app/FiRe Trading.app', backup: `${OLD}.old-1`, target: NEW });
+  // The old one moves aside first, the new one goes to the target, the backup is removed
+  assert.ok(s.indexOf(`mv '${OLD}' '${OLD}.old-1'`) < s.indexOf(`mv '/tmp/u/app/FiRe Trading.app' "$t"`));
+  assert.match(s, /^t='\/Applications\/FiRe Trading\.app'$/m);
+  // Taken by the time the script runs — the old place
+  assert.match(s, /if \[ "\$t" != '\/Applications\/BotHub FiRe\.app' \] && \[ -e "\$t" \]; then t='\/Applications\/BotHub FiRe\.app'; fi/);
+  assert.match(s, /^open "\$t"$/m);
+  assert.match(s, /then mv '\/Applications\/BotHub FiRe\.app\.old-1' '\/Applications\/BotHub FiRe\.app'; open/, 'failure puts the old one back');
+  // Without a target — as before, in place
+  assert.match(swapScript({ pid: 9, oldApp: OLD, newApp: '/tmp/n.app', backup: '/tmp/b' }), /^t='\/Applications\/BotHub FiRe\.app'$/m);
+});
+
+test('old copy next to the new app: to the Trash only if ours and not newer', () => {
+  assert.equal(legacySibling(NEW_EXE), OLD);
+  assert.equal(legacySibling(OLD_EXE), null, 'the app is that copy');
+  assert.equal(legacySibling('/Volumes/FiRe Trading/FiRe Trading.app/Contents/MacOS/FiRe Trading'), null);
+  assert.equal(legacyRemovable({ id: BUNDLE_ID, version: '0.1.2' }, '0.1.3'), true);
+  assert.equal(legacyRemovable({ id: BUNDLE_ID, version: '0.1.3' }, '0.1.3'), true);
+  assert.equal(legacyRemovable({ id: BUNDLE_ID, version: '0.2.0' }, '0.1.3'), false, 'a newer copy stays');
+  assert.equal(legacyRemovable({ id: 'com.other', version: '0.1.0' }, '0.1.3'), false, 'not ours');
+  assert.equal(legacyRemovable({ id: BUNDLE_ID, version: null }, '0.1.3'), false);
+  assert.equal(legacyRemovable(null, '0.1.3'), false);
+});
+
+test('the feed of 0.1.3 (new file names) still gives the zip of this processor', () => {
+  // 0.1.2 picks the zip by its ending only, so it updates to «FiRe-Trading-…» files
+  const feed = parseLatestYml(`version: 0.1.3\nfiles:\n  - url: FiRe-Trading-0.1.3-mac-arm64.zip\n    sha512: ${H('a')}\n    size: 1\n  - url: FiRe-Trading-0.1.3-mac-x64.zip\n    sha512: ${H('x')}\n    size: 1\n`);
+  assert.equal(pickZip(feed, 'arm64').url, 'https://github.com/grx613/fire-trading-desktop/releases/download/v0.1.3/FiRe-Trading-0.1.3-mac-arm64.zip');
+  assert.equal(pickZip(feed, 'x64').file, 'FiRe-Trading-0.1.3-mac-x64.zip');
 });

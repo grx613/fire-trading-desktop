@@ -1,11 +1,11 @@
 # Snap Store package (name "bothub-fire" — registered by the maintainer with
 # `snapcraft register bothub-fire`). Repacks the .deb of the GitHub release.
 name: bothub-fire
-title: BotHub FiRe
+title: FiRe Trading
 version: '@VERSION@'
 summary: FiRe Trading charts, indicators and alerts
 description: |
-  The desktop app of BotHub FiRe: the FiRe Trading terminal with charts,
+  FiRe Trading by BotHub FiRe: the trading terminal with charts,
   indicators, drawing tools and scripts, several chart windows, and alerts
   as system notifications from the tray. Requires an internet connection.
 website: https://fire.bothub.chat/
@@ -41,13 +41,13 @@ apps:
 parts:
   bothub-fire:
     plugin: dump
-    source: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+    source: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/FiRe-Trading-@VERSION@-linux-amd64.deb
     source-type: deb
     source-checksum: sha256/@SHA256_DEB_AMD64@
     override-prime: |
       craftctl default
-      rm -f "opt/BotHub FiRe/chrome-sandbox"
-      mkdir -p bin && ln -sf "../opt/BotHub FiRe/bothub-fire" bin/bothub-fire
+      rm -f "opt/FiRe Trading/chrome-sandbox"
+      mkdir -p bin && ln -sf "../opt/FiRe Trading/bothub-fire" bin/bothub-fire
       sed -i 's|^Exec=.*|Exec=bothub-fire %U|; s|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' usr/share/applications/bothub-fire.desktop
     stage-packages:
       - libnss3

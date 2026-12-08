@@ -10,11 +10,11 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('release file names follow artifactName of electron-builder.yml', () => {
   const yml = fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8');
-  assert.match(yml, /^artifactName: BotHub-FiRe-\$\{version\}-\$\{os\}-\$\{arch\}\.\$\{ext\}$/m);
+  assert.match(yml, /^artifactName: FiRe-Trading-\$\{version\}-\$\{os\}-\$\{arch\}\.\$\{ext\}$/m);
   const n = artifactNames('1.2.3');
-  assert.equal(n.SHA256_MAC_ARM64, 'BotHub-FiRe-1.2.3-mac-arm64.dmg');
-  assert.equal(n.SHA256_WIN_X64, 'BotHub-FiRe-1.2.3-win-x64.exe');
-  assert.equal(n.SHA256_DEB_AMD64, 'BotHub-FiRe-1.2.3-linux-amd64.deb');
+  assert.equal(n.SHA256_MAC_ARM64, 'FiRe-Trading-1.2.3-mac-arm64.dmg');
+  assert.equal(n.SHA256_WIN_X64, 'FiRe-Trading-1.2.3-win-x64.exe');
+  assert.equal(n.SHA256_DEB_AMD64, 'FiRe-Trading-1.2.3-linux-amd64.deb');
 });
 
 test('render fills placeholders and reports the unfilled ones', () => {

@@ -9,12 +9,12 @@ const STRINGS = {
   checkUpdates: { ru: 'Проверить обновления', en: 'Check for updates', es: 'Buscar actualizaciones', fr: 'Rechercher des mises à jour' },
   version: { ru: 'Версия {v}', en: 'Version {v}', es: 'Versión {v}', fr: 'Version {v}' },
   quit: { ru: 'Выйти', en: 'Quit', es: 'Salir', fr: 'Quitter' },
-  tooltip: { ru: 'BotHub FiRe', en: 'BotHub FiRe', es: 'BotHub FiRe', fr: 'BotHub FiRe' },
+  tooltip: { ru: 'FiRe Trading', en: 'FiRe Trading', es: 'FiRe Trading', fr: 'FiRe Trading' },
   tooltipUnread: {
-    ru: 'BotHub FiRe — новых оповещений: {n}',
-    en: 'BotHub FiRe — new alerts: {n}',
-    es: 'BotHub FiRe — alertas nuevas: {n}',
-    fr: 'BotHub FiRe — nouvelles alertes : {n}',
+    ru: 'FiRe Trading — новых оповещений: {n}',
+    en: 'FiRe Trading — new alerts: {n}',
+    es: 'FiRe Trading — alertas nuevas: {n}',
+    fr: 'FiRe Trading — nouvelles alertes : {n}',
   },
   inTray: {
     ru: 'FiRe работает в фоне: оповещения придут уведомлениями. Окно — значок в трее, выйти совсем — «Выйти» в его меню.',
@@ -45,10 +45,10 @@ const STRINGS = {
     fr: 'Téléchargement de la version {v}. Une fois prête, « Redémarrer et mettre à jour » apparaîtra dans le menu Aide.',
   },
   updateNoWrite: {
-    ru: 'Обновиться само приложение не может: оно запущено с образа диска, из «Загрузок» или из папки без права записи. Перетащите BotHub FiRe в «Программы», запустите оттуда — и дальше обновления будут ставиться одной кнопкой. Новую версию можно скачать и со страницы выпусков.',
-    en: 'The app cannot update itself: it runs from the disk image, from Downloads or from a folder it cannot write to. Drag BotHub FiRe into Applications and start it from there — after that updates install with one button. You can also download the new version from the releases page.',
-    es: 'La aplicación no puede actualizarse sola: se ejecuta desde la imagen de disco, desde Descargas o desde una carpeta sin permiso de escritura. Arrastra BotHub FiRe a Aplicaciones y ábrela desde allí: a partir de entonces las actualizaciones se instalan con un botón. También puedes descargar la nueva versión desde la página de versiones.',
-    fr: 'L’application ne peut pas se mettre à jour seule : elle tourne depuis l’image disque, depuis Téléchargements ou depuis un dossier sans droit d’écriture. Glissez BotHub FiRe dans Applications et lancez-la de là — ensuite, les mises à jour s’installent d’un clic. Vous pouvez aussi télécharger la nouvelle version depuis la page des versions.',
+    ru: 'Обновиться само приложение не может: оно запущено с образа диска, из «Загрузок» или из папки без права записи. Перетащите FiRe Trading в «Программы», запустите оттуда — и дальше обновления будут ставиться одной кнопкой. Новую версию можно скачать и со страницы выпусков.',
+    en: 'The app cannot update itself: it runs from the disk image, from Downloads or from a folder it cannot write to. Drag FiRe Trading into Applications and start it from there — after that updates install with one button. You can also download the new version from the releases page.',
+    es: 'La aplicación no puede actualizarse sola: se ejecuta desde la imagen de disco, desde Descargas o desde una carpeta sin permiso de escritura. Arrastra FiRe Trading a Aplicaciones y ábrela desde allí: a partir de entonces las actualizaciones se instalan con un botón. También puedes descargar la nueva versión desde la página de versiones.',
+    fr: 'L’application ne peut pas se mettre à jour seule : elle tourne depuis l’image disque, depuis Téléchargements ou depuis un dossier sans droit d’écriture. Glissez FiRe Trading dans Applications et lancez-la de là — ensuite, les mises à jour s’installent d’un clic. Vous pouvez aussi télécharger la nouvelle version depuis la page des versions.',
   },
   upToDate: { ru: 'У вас последняя версия ({v}).', en: 'You have the latest version ({v}).', es: 'Tienes la última versión ({v}).', fr: 'Vous avez la dernière version ({v}).' },
   updateError: {
@@ -101,10 +101,10 @@ const STRINGS = {
   sendStats: { ru: 'Отправлять анонимную статистику', en: 'Send anonymous usage statistics', es: 'Enviar estadísticas anónimas de uso', fr: 'Envoyer des statistiques d’utilisation anonymes' },
   about: { ru: 'О программе', en: 'About', es: 'Acerca de', fr: 'À propos' },
   aboutText: {
-    ru: 'BotHub FiRe {v} — терминал FiRe Trading для компьютера.',
-    en: 'BotHub FiRe {v} — the FiRe Trading terminal for your computer.',
-    es: 'BotHub FiRe {v}: el terminal FiRe Trading para tu ordenador.',
-    fr: 'BotHub FiRe {v} — le terminal FiRe Trading pour ordinateur.',
+    ru: 'FiRe Trading {v} — терминал для компьютера от BotHub FiRe.',
+    en: 'FiRe Trading {v} — the trading terminal for your computer by BotHub FiRe.',
+    es: 'FiRe Trading {v}: el terminal para tu ordenador de BotHub FiRe.',
+    fr: 'FiRe Trading {v} — le terminal pour ordinateur de BotHub FiRe.',
   },
   // Sections of the window (View menu; the rail on the left is the site's)
   secTrading: { ru: 'FiRe Trading', en: 'FiRe Trading', es: 'FiRe Trading', fr: 'FiRe Trading' },
@@ -117,10 +117,10 @@ const STRINGS = {
   loginDone: { ru: 'Вход выполнен', en: 'Signed in', es: 'Sesión iniciada', fr: 'Connecté' },
   loginFailed: { ru: 'Войти не получилось', en: 'Could not sign in', es: 'No se pudo iniciar sesión', fr: 'Connexion impossible' },
   loginBackText: {
-    ru: 'Можно вернуться в приложение BotHub FiRe и закрыть эту вкладку.',
-    en: 'You can go back to the BotHub FiRe app and close this tab.',
-    es: 'Puedes volver a la aplicación BotHub FiRe y cerrar esta pestaña.',
-    fr: 'Vous pouvez revenir dans l’application BotHub FiRe et fermer cet onglet.',
+    ru: 'Можно вернуться в приложение FiRe Trading и закрыть эту вкладку.',
+    en: 'You can go back to the FiRe Trading app and close this tab.',
+    es: 'Puedes volver a la aplicación FiRe Trading y cerrar esta pestaña.',
+    fr: 'Vous pouvez revenir dans l’application FiRe Trading et fermer cet onglet.',
   },
   loginRetryText: {
     ru: 'Ссылка устарела или вход отменён. Вернитесь в приложение и нажмите «Войти через браузер» ещё раз.',

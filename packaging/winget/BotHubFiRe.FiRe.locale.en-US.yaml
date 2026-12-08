@@ -4,12 +4,12 @@ PackageVersion: @VERSION@
 PackageLocale: en-US
 Publisher: BotHub FiRe
 PublisherUrl: https://fire.bothub.chat/
-PackageName: BotHub FiRe
+PackageName: FiRe Trading
 PackageUrl: https://github.com/grx613/fire-trading-desktop
 License: Proprietary
 ShortDescription: FiRe Trading charts, indicators and alerts as desktop notifications.
 Description: |-
-  The desktop app of BotHub FiRe: the FiRe Trading terminal with charts, indicators,
+  FiRe Trading by BotHub FiRe: the trading terminal with charts, indicators,
   drawing tools and scripts, several chart windows, and price and indicator alerts
   shown as system notifications from the tray.
 Tags:

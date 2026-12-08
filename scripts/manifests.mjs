@@ -16,7 +16,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Release file names — the same pattern as artifactName in electron-builder.yml. */
 export function artifactNames(version) {
-  const n = (os, arch, ext) => `BotHub-FiRe-${version}-${os}-${arch}.${ext}`;
+  const n = (os, arch, ext) => `FiRe-Trading-${version}-${os}-${arch}.${ext}`;
   return {
     SHA256_MAC_ARM64: n('mac', 'arm64', 'dmg'),
     SHA256_MAC_X64: n('mac', 'x64', 'dmg'),

@@ -2,7 +2,7 @@
 // let it open the FiRe Trading terminal from the live site and check what
 // loaded (the terminal root, the bridge, no Node in the page), with a screenshot.
 //
-//   node test/smoke-linux.mjs dist/BotHub-FiRe-<v>-linux-x86_64.AppImage [--lang ru] [--out /tmp/fire-smoke]
+//   node test/smoke-linux.mjs dist/FiRe-Trading-<v>-linux-x86_64.AppImage [--lang ru] [--out /tmp/fire-smoke]
 //
 // Env: XVFB — the Xvfb binary (default "Xvfb" from PATH), XVFB_LD — its
 // LD_LIBRARY_PATH if it is not installed system-wide, XVFB_CWD — the directory it
@@ -94,6 +94,11 @@ const code = await new Promise((r) => {
 });
 stopX();
 fs.writeFileSync(path.join(out, 'app.log'), log);
+// Which profile folders the run created: only «BotHub FiRe», none under the new name
+let configDirs = [];
+try {
+  configDirs = fs.readdirSync(path.join(home, '.config')).filter((n) => n !== 'autostart');
+} catch {}
 fs.rmSync(home, { recursive: true, force: true });
 fs.rmSync(unpack, { recursive: true, force: true });
 
@@ -101,6 +106,9 @@ let res = null;
 try {
   res = JSON.parse(fs.readFileSync(report, 'utf8'));
 } catch {}
-console.log(JSON.stringify({ code, seconds: Math.round((Date.now() - t0) / 1000), out, ...res }, null, 2));
-const ok = code === 0 && res?.ok && new RegExp(`^https://fire\\.bothub\\.chat/${lang}/app/desktop/trading`).test(res.url || '') && /FiReDesktop\//.test(res.ua || '') && !/BotHub ?FiRe\//.test(res.ua || '');
+console.log(JSON.stringify({ code, seconds: Math.round((Date.now() - t0) / 1000), out, configDirs, ...res }, null, 2));
+// The profile stays where 0.1.2 kept it (src/profile.js): renaming the app to
+// «FiRe Trading» must not lose the sign-in and settings
+const profileOk = res?.profile?.userData === path.join(home, '.config', 'BotHub FiRe') && configDirs.includes('BotHub FiRe') && !configDirs.includes('FiRe Trading');
+const ok = code === 0 && res?.ok && profileOk && new RegExp(`^https://fire\\.bothub\\.chat/${lang}/app/desktop/trading`).test(res.url || '') && /FiReDesktop\//.test(res.ua || '') && !/(BotHub ?FiRe|FiRe ?Trading)\//.test(res.ua || '');
 process.exit(ok ? 0 : 1);

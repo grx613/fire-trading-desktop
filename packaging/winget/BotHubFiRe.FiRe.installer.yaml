@@ -13,7 +13,7 @@ UpgradeBehavior: install
 ReleaseDate: @DATE@
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-win-x64.exe
+    InstallerUrl: https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/FiRe-Trading-@VERSION@-win-x64.exe
     InstallerSha256: @SHA256_WIN_X64@
 ManifestType: installer
 ManifestVersion: 1.10.0

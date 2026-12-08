@@ -12,12 +12,12 @@ optdepends=('libappindicator-gtk3: tray icon on some desktops')
 provides=('bothub-fire')
 conflicts=('bothub-fire')
 options=('!strip' '!debug')
-source=("BotHub-FiRe-${pkgver}-linux-amd64.deb::https://github.com/grx613/fire-trading-desktop/releases/download/v${pkgver}/BotHub-FiRe-${pkgver}-linux-amd64.deb")
+source=("FiRe-Trading-${pkgver}-linux-amd64.deb::https://github.com/grx613/fire-trading-desktop/releases/download/v${pkgver}/FiRe-Trading-${pkgver}-linux-amd64.deb")
 sha256sums=('@SHA256_DEB_AMD64@')
 
 package() {
   bsdtar -xf data.tar.xz -C "$pkgdir"
   install -dm755 "$pkgdir/usr/bin"
-  ln -s "/opt/BotHub FiRe/bothub-fire" "$pkgdir/usr/bin/bothub-fire"
-  chmod 4755 "$pkgdir/opt/BotHub FiRe/chrome-sandbox"
+  ln -s "/opt/FiRe Trading/bothub-fire" "$pkgdir/usr/bin/bothub-fire"
+  chmod 4755 "$pkgdir/opt/FiRe Trading/chrome-sandbox"
 }

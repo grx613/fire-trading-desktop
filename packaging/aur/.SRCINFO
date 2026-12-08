@@ -19,7 +19,7 @@ pkgbase = bothub-fire-bin
 	conflicts = bothub-fire
 	options = !strip
 	options = !debug
-	source = BotHub-FiRe-@VERSION@-linux-amd64.deb::https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/BotHub-FiRe-@VERSION@-linux-amd64.deb
+	source = FiRe-Trading-@VERSION@-linux-amd64.deb::https://github.com/grx613/fire-trading-desktop/releases/download/v@VERSION@/FiRe-Trading-@VERSION@-linux-amd64.deb
 	sha256sums = @SHA256_DEB_AMD64@
 
 pkgname = bothub-fire-bin

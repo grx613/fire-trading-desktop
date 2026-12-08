@@ -1,4 +1,4 @@
-// BotHub FiRe for the desktop: the FiRe Trading terminal as an app of its own —
+// FiRe Trading for the desktop (BotHub FiRe): the terminal as an app of its own —
 // the terminal on the whole window (no menus, search or footer of the site, no
 // cookie banner, no third-party scripts), a native menu bar, tray, alerts as
 // system notifications while the window is closed, start at login, several
@@ -52,7 +52,8 @@ import { t } from './i18n.js';
 import { createSettings, THEMES } from './settings.js';
 import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_MS, PING_PATH } from './stats.js';
 import { createAutostart } from './autostart.js';
-import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, parseLatestYml, pickZip, plistInfo, replaceable, swapScript, unpackedOk } from './mac-update.js';
+import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateTarget } from './mac-update.js';
+import { APP_NAME, LEGACY_NAME, internalName, profileDir } from './profile.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
 
@@ -63,12 +64,21 @@ const PRELOAD = path.join(here, 'preload.cjs');
 const AUTH_FLOW_MS = 10 * 60 * 1000;
 const isMac = process.platform === 'darwin';
 
+// The profile folder and, on Linux, the internal name stay those of 0.1.2
+// («BotHub FiRe»): the app was renamed to «FiRe Trading» in 0.1.3, and
+// Electron derives the folder (and on Linux the keyring entry of the cookie
+// key) from the name — without this the sign-in and settings would be lost.
+// Before anything reads userData: the single-instance lock and the cookie file
+// below live there. profile.js.
+if (internalName(process.platform)) app.setName(internalName(process.platform));
+app.setPath('userData', profileDir(app.getPath('appData')));
+
 const SELFTEST = process.env.FIRE_DESKTOP_SELFTEST || '';
 const CHECK = process.env.FIRE_DESKTOP_CHECK === '1' || Boolean(SELFTEST);
 
 // macOS: no Keychain. Chromium encrypts cookies with a key from the login
 // keychain, and an app without a Developer ID changes its signature with every
-// version — macOS then asks for the keychain password («BotHub FiRe wants to
+// version — macOS then asks for the keychain password («<app> wants to
 // use … Safe Storage») at start and after each update. The mock keychain uses
 // a fixed key instead: the cookies on disk are only obfuscated, like Chromium's
 // own «basic» store on Linux; the files are in the user's own profile folder.
@@ -171,7 +181,7 @@ function start() {
       });
       c.on('page-title-updated', (e) => {
         e.preventDefault();
-        if (s.on) win.setTitle(c.getTitle() || 'BotHub FiRe');
+        if (s.on) win.setTitle(c.getTitle() || APP_NAME);
       });
       c.on('destroyed', () => sectionOwner.delete(c.id));
       c.on('dom-ready', () => {
@@ -194,7 +204,7 @@ function start() {
     s.view.setVisible(true);
     s.on = true;
     c.focus();
-    win.setTitle(c.getTitle() || 'BotHub FiRe');
+    win.setTitle(c.getTitle() || APP_NAME);
     usage.add('section');
   }
   function hideSection(win) {
@@ -203,7 +213,7 @@ function start() {
     s.view.setVisible(false);
     s.on = false;
     win.webContents.focus();
-    win.setTitle(win.webContents.getTitle() || 'BotHub FiRe');
+    win.setTitle(win.webContents.getTitle() || APP_NAME);
   }
   // An address of our site in a window: a section → its place; the terminal → the terminal
   function openInWindow(win, url) {
@@ -350,7 +360,7 @@ function start() {
       minHeight: 300,
       show: false,
       backgroundColor: '#07080d',
-      title: 'BotHub FiRe',
+      title: APP_NAME,
       icon: isMac ? undefined : iconPath('icon-512.png'),
       webPreferences: webPrefs(),
     });
@@ -383,7 +393,7 @@ function start() {
     });
     contents.on('page-title-updated', (e) => {
       e.preventDefault();
-      win.setTitle(`${contents.getTitle() || 'BotHub FiRe'}`);
+      win.setTitle(`${contents.getTitle() || APP_NAME}`);
     });
 
     win.on('close', (e) => {
@@ -395,7 +405,7 @@ function start() {
         win.hide();
         if (!settings.get('trayHintShown')) {
           settings.set('trayHintShown', true);
-          if (Notification.isSupported()) new Notification({ title: 'BotHub FiRe', body: t(lang(), 'inTray'), icon: iconPath('icon-192.png') }).show();
+          if (Notification.isSupported()) new Notification({ title: APP_NAME, body: t(lang(), 'inTray'), icon: iconPath('icon-192.png') }).show();
         }
       }
     });
@@ -428,7 +438,7 @@ function start() {
   function showOffline(contents, url) {
     offline.set(contents.id, url);
     const l = lang();
-    const html = `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>BotHub FiRe</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}a{color:#ff7a3d}</style></head><body><div><h1>${esc(t(l, 'offlineTitle'))}</h1><p>${esc(t(l, 'offlineText'))}</p><p><a href="${esc(url)}">${esc(t(l, 'retry'))}</a></p></div></body></html>`;
+    const html = `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${APP_NAME}</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}a{color:#ff7a3d}</style></head><body><div><h1>${esc(t(l, 'offlineTitle'))}</h1><p>${esc(t(l, 'offlineText'))}</p><p><a href="${esc(url)}">${esc(t(l, 'retry'))}</a></p></div></body></html>`;
     contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
     setTimeout(() => {
       if (!contents.isDestroyed() && offline.get(contents.id) === url) contents.loadURL(url).catch(() => {});
@@ -495,7 +505,7 @@ function start() {
       case 'logout':
         return signOut();
       case 'about':
-        return dialog.showMessageBox(win || undefined, { type: 'info', title: 'BotHub FiRe', message: 'BotHub FiRe', detail: t(lang(), 'aboutText', { v: app.getVersion() }) });
+        return dialog.showMessageBox(win || undefined, { type: 'info', title: APP_NAME, message: APP_NAME, detail: t(lang(), 'aboutText', { v: app.getVersion() }) });
       case 'copy-link':
         if (isOurUrl(cur)) clipboard.writeText(cur);
         return;
@@ -624,7 +634,7 @@ function start() {
     const tpl = [file, ...(isMac ? [{ role: 'editMenu' }] : []), view, account, ...(isMac ? [{ role: 'windowMenu' }] : []), help];
     if (isMac) {
       tpl.unshift({
-        label: 'BotHub FiRe',
+        label: APP_NAME,
         submenu: [
           { role: 'about' },
           ...updateItems(),
@@ -684,7 +694,7 @@ function start() {
   const esc2 = (x) => String(x).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const loginPage = (ok) => {
     const l = lang();
-    return `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><title>BotHub FiRe</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}</style></head><body><div><h1>${esc2(t(l, ok ? 'loginDone' : 'loginFailed'))}</h1><p>${esc2(t(l, ok ? 'loginBackText' : 'loginRetryText'))}</p></div></body></html>`;
+    return `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><title>${APP_NAME}</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}</style></head><body><div><h1>${esc2(t(l, ok ? 'loginDone' : 'loginFailed'))}</h1><p>${esc2(t(l, ok ? 'loginBackText' : 'loginRetryText'))}</p></div></body></html>`;
   };
   async function redeemCode(h, p, code) {
     const ses = session.defaultSession;
@@ -724,7 +734,7 @@ function start() {
               const me = await (await session.defaultSession.fetch(`https://${h}/api/app/me`, { credentials: 'include' })).json();
               nick = String(me?.nick || '');
             } catch {}
-            if (Notification.isSupported()) new Notification({ title: 'BotHub FiRe', body: nick ? t(lang(), 'loginAs', { nick }) : t(lang(), 'loginDone'), icon: iconPath('icon-192.png') }).show();
+            if (Notification.isSupported()) new Notification({ title: APP_NAME, body: nick ? t(lang(), 'loginAs', { nick }) : t(lang(), 'loginDone'), icon: iconPath('icon-192.png') }).show();
           }
           return ok;
         },
@@ -735,7 +745,7 @@ function start() {
       loginStarting = false;
     }
     openExternal(browserLoginUrl({ host: h, lang: lang(), state: p.state, challenge: p.challenge, port: loginFlow.port }));
-    if (Notification.isSupported()) new Notification({ title: 'BotHub FiRe', body: t(lang(), 'loginWaiting'), icon: iconPath('icon-192.png') }).show();
+    if (Notification.isSupported()) new Notification({ title: APP_NAME, body: t(lang(), 'loginWaiting'), icon: iconPath('icon-192.png') }).show();
   }
 
   // 0.1.1 → 0.1.2 on macOS: the cookies were encrypted with the keychain key,
@@ -820,7 +830,7 @@ function start() {
     if (!Notification.isSupported()) return;
     const old = o.tag && shown.get(o.tag);
     if (old) old.close();
-    const n = new Notification({ title: 'BotHub FiRe', body: o.body.slice(0, 500), icon: iconPath('icon-192.png'), silent: false });
+    const n = new Notification({ title: APP_NAME, body: o.body.slice(0, 500), icon: iconPath('icon-192.png'), silent: false });
     const href = isOurUrl(o.href) ? o.href : null;
     n.on('click', () => {
       const win = showWindow();
@@ -846,7 +856,7 @@ function start() {
   // When the update is ready — a notification and «Restart and update to X» at
   // the top of the Help menu, the tray menu and (macOS) the app menu. Nothing
   // restarts without the person pressing it.
-  const update = { ready: null, manual: null, busy: false, reason: null, swap: null };
+  const update = { ready: null, manual: null, busy: false, reason: null, swap: null, swapping: false };
   function updateItems() {
     const l = lang();
     if (update.ready) return [{ label: t(l, 'updateTo', { v: update.ready }), click: () => installUpdate() }, { type: 'separator' }];
@@ -855,7 +865,7 @@ function start() {
   }
   function announce(key, v, onClick) {
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title: 'BotHub FiRe', body: t(lang(), key, { v }), icon: iconPath('icon-192.png') });
+    const n = new Notification({ title: APP_NAME, body: t(lang(), key, { v }), icon: iconPath('icon-192.png') });
     n.on('click', onClick);
     n.show();
   }
@@ -877,9 +887,10 @@ function start() {
     if (!sw) return;
     try {
       const script = path.join(sw.dir, 'swap.sh');
-      fs.writeFileSync(script, swapScript({ pid: process.pid, oldApp: sw.bundle, newApp: sw.newApp, backup: `${sw.bundle}.old-${Date.now()}` }), { mode: 0o700 });
+      fs.writeFileSync(script, swapScript({ pid: process.pid, oldApp: sw.bundle, newApp: sw.newApp, target: sw.target || sw.bundle, backup: `${sw.bundle}.old-${Date.now()}` }), { mode: 0o700 });
       const child = spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' });
       child.unref();
+      update.swapping = true;
       quitting = true;
       app.quit();
     } catch {
@@ -901,6 +912,34 @@ function start() {
       return false;
     }
   };
+  const plistOf = async (appDir) => {
+    const plist = path.join(appDir, 'Contents', 'Info.plist');
+    return fs.readFileSync(plist).subarray(0, 6).toString() === 'bplist' ? run('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', plist]) : fs.readFileSync(plist, 'utf8');
+  };
+  // macOS, renamed in 0.1.3: started from «BotHub FiRe.app» (0.1.2 updated
+  // itself in place) — after quitting, the folder gets the app's own name;
+  // an old «BotHub FiRe.app» left next to «FiRe Trading.app» goes to the Trash
+  function renameAfterQuit() {
+    if (!isMac || !app.isPackaged || SELFTEST || update.swapping) return;
+    try {
+      const exe = app.getPath('exe');
+      const bundle = bundleRootOf(exe);
+      const plan = renamePlan(exe, { writable: bundle ? writable(bundle) : false, exists: (p) => fs.existsSync(p) });
+      if (!plan) return;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-trading-rename-'));
+      const script = path.join(dir, 'rename.sh');
+      fs.writeFileSync(script, renameScript({ pid: process.pid, ...plan }), { mode: 0o700 });
+      spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' }).unref();
+    } catch {}
+  }
+  async function trashLegacyCopy() {
+    if (!isMac || !app.isPackaged || SELFTEST) return;
+    const old = legacySibling(app.getPath('exe'));
+    if (!old || !fs.existsSync(old)) return;
+    // The single-instance lock is shared (the same profile folder): the old copy is not running
+    if (legacyRemovable(plistInfo(await plistOf(old)), app.getVersion())) await shell.trashItem(old);
+  }
+
   // macOS: feed → zip of this processor → sha512 → unpack → bundle id and version → ready
   async function macUpdate(manual) {
     const l = lang();
@@ -951,10 +990,11 @@ function start() {
       const apps = fs.readdirSync(unpack).filter((n) => n.endsWith('.app'));
       if (apps.length !== 1) throw new Error('update: no app in the zip');
       const newApp = path.join(unpack, apps[0]);
-      const plist = path.join(newApp, 'Contents', 'Info.plist');
-      const xml = fs.readFileSync(plist).subarray(0, 6).toString() === 'bplist' ? await run('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', plist]) : fs.readFileSync(plist, 'utf8');
+      const xml = await plistOf(newApp);
       if (!unpackedOk(plistInfo(xml), { version: feed.version })) throw new Error('update: not our app or not the announced version');
-      updateReady(feed.version, { dir, bundle, newApp, version: feed.version });
+      // The new app takes its own name («FiRe Trading.app»), the old folder goes
+      const target = updateTarget(bundle, apps[0], { exists: (p) => fs.existsSync(p) });
+      updateReady(feed.version, { dir, bundle, newApp, target, version: feed.version });
     } catch (e) {
       fs.rmSync(dir, { recursive: true, force: true });
       throw e;
@@ -984,6 +1024,10 @@ function start() {
       .finally(done);
   }
   autoUpdater.on('update-downloaded', (info) => updateReady(info.version));
+  // Linux AppImage: the new file carries the new name — start at login follows it
+  autoUpdater.on('appimage-filename-updated', (file) => {
+    if (settings?.get('autostart')) autostart.set(true, file);
+  });
   autoUpdater.on('error', () => {});
 
   // ---------- start ----------
@@ -996,6 +1040,7 @@ function start() {
     if (w) saveBounds(w);
     settings.flush();
   });
+  app.on('will-quit', () => renameAfterQuit());
   app.on('window-all-closed', () => {
     // windows hide to the tray instead; real closing happens only on quit
     if (quitting || SELFTEST) app.quit();
@@ -1008,7 +1053,7 @@ function start() {
     if (settings.get('autostart')) autostart.set(true);
 
     const ses = session.defaultSession;
-    const ua = desktopUserAgent(ses.getUserAgent(), app.getVersion(), [app.getName(), 'bothub-fire', 'BotHub FiRe']);
+    const ua = desktopUserAgent(ses.getUserAgent(), app.getVersion(), [app.getName(), 'bothub-fire', LEGACY_NAME, APP_NAME]);
     ses.setUserAgent(ua);
     app.userAgentFallback = ua;
     ses.setPermissionRequestHandler((wc, permission, cb, details) => cb(decidePermission(permission, details?.requestingUrl || wc?.getURL())));
@@ -1051,6 +1096,7 @@ function start() {
             .catch(() => {})
             .finally(() => settings.set('lastVersion', app.getVersion()));
         });
+        setTimeout(() => trashLegacyCopy().catch(() => {}), 20000);
         setTimeout(() => checkUpdates(false), 15000);
         setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
         setTimeout(() => ping(true), 5000);
@@ -1094,7 +1140,10 @@ function start() {
             sectionsCheck = { error: String(err?.message || err) };
           }
           clearTimeout(fail);
-          finish({ ok: page.terminal && page.appMode === 'desktop' && !page.siteHeader && !page.externalScripts.length && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page, sections: sectionsCheck });
+          // The profile folder of 0.1.2 («BotHub FiRe»), the cookies with it (profile.js)
+          const profile = { name: app.getName(), userData: app.getPath('userData'), sessionData: app.getPath('sessionData') };
+          const profileOk = path.basename(profile.userData) === LEGACY_NAME && profile.sessionData === profile.userData;
+          finish({ ok: profileOk && page.terminal && page.appMode === 'desktop' && !page.siteHeader && !page.externalScripts.length && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page, profile, sections: sectionsCheck });
         } catch (err) {
           clearTimeout(fail);
           finish({ ok: false, error: String(err?.message || err) });

@@ -11,7 +11,14 @@
 //      .app inside is ours (bundle id) and of the announced version;
 //   4. on «Restart and update» a small script, started after the app quits,
 //      swaps the current .app for the new one (the old one is kept until the new
-//      one is in place, and put back on failure) and starts it.
+//      one is in place, and put back on failure) and starts it. The new one
+//      lands under its own name: «FiRe Trading.app» since 0.1.3, so an old
+//      «BotHub FiRe.app» is replaced, not kept next to it.
+// The app renamed in 0.1.3 («BotHub FiRe» → «FiRe Trading»). 0.1.2 updates
+// itself in place, so 0.1.3 first lives at «…/BotHub FiRe.app»; after it quits
+// a small script gives the folder the app's own name (renamePlan, renameScript).
+// An old copy left next to the new app (the new one dragged from the disk image
+// beside it) goes to the Trash (legacySibling, legacyRemovable).
 // No write access to the folder of the app, or the app runs from the disk image
 // (/Volumes/…) or from App Translocation (a quarantined app started from
 // Downloads) — an honest message and the old way: download from the releases page.
@@ -30,6 +37,8 @@ export const RELEASES_URL = `https://github.com/${OWNER}/${REPO}/releases/latest
 export const ASSET_HOSTS = ['objects.githubusercontent.com', 'release-assets.githubusercontent.com'];
 export const MAX_REDIRECTS = 5;
 export const MAX_ZIP_BYTES = 400 * 1024 * 1024;
+// The name of the .app up to 0.1.2
+export const LEGACY_BUNDLE = 'BotHub FiRe.app';
 
 const parse = (u) => {
   try {
@@ -124,6 +133,56 @@ export function bundleRootOf(exe) {
   return m ? m[1] : null;
 }
 
+const dirOf = (p) => String(p).replace(/\/[^/]+$/, '') || '/';
+const baseOf = (p) => String(p).replace(/^.*\//, '');
+const safeAppName = (n) => /^[^/\n]+\.app$/.test(String(n || '')) && !String(n).startsWith('.');
+
+/**
+ * The .app name the app should carry — the name of its own executable plus
+ * ".app" (electron-builder names both after productName), or null.
+ */
+export function ownBundleName(exe) {
+  const m = /^\/.+?\.app\/Contents\/MacOS\/([^/]+)$/.exec(String(exe || ''));
+  return m && safeAppName(`${m[1]}.app`) ? `${m[1]}.app` : null;
+}
+
+/**
+ * Where an update puts the new app: next to the current one under the new
+ * app's own name. Same name — in place; another folder already has that name
+ * (two copies side by side) — in place too, nothing is overwritten.
+ */
+export function updateTarget(bundle, newAppName, { exists = () => false } = {}) {
+  if (!bundle || !safeAppName(newAppName)) return bundle;
+  const target = `${dirOf(bundle)}/${newAppName}`;
+  if (target === bundle) return bundle;
+  return exists(target) ? bundle : target;
+}
+
+/**
+ * Should the app give its folder its own name after it quits:
+ * { from, to } or null (already named so, cannot write there, from the disk
+ * image or translocated, the name is taken).
+ */
+export function renamePlan(exe, { writable = false, exists = () => false } = {}) {
+  const bundle = bundleRootOf(exe);
+  const name = ownBundleName(exe);
+  if (!bundle || !name || !replaceable(bundle, { writable }).ok) return null;
+  const to = updateTarget(bundle, name, { exists });
+  return to === bundle ? null : { from: bundle, to };
+}
+
+/** The path of an old «BotHub FiRe.app» next to the running app, or null (the app is that one). */
+export function legacySibling(exe) {
+  const bundle = bundleRootOf(exe);
+  if (!bundle || baseOf(bundle) === LEGACY_BUNDLE || !replaceable(bundle, { writable: true }).ok) return null;
+  return `${dirOf(bundle)}/${LEGACY_BUNDLE}`;
+}
+
+/** The old copy may go to the Trash: our bundle id and not newer than the running app. */
+export function legacyRemovable(info, version) {
+  return Boolean(info && info.id === BUNDLE_ID && info.version && /^\d+\.\d+\.\d+$/.test(info.version) && !isNewer(info.version, version));
+}
+
 /**
  * Can the app replace itself in place. writable — the folder holding the .app
  * and the .app itself may be written.
@@ -158,22 +217,52 @@ const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
  * process to end, move the old .app aside, move the new one in, start it;
  * anything fails — the old one goes back and starts again.
  */
-export function swapScript({ pid, oldApp, newApp, backup }) {
+const pathOk = (p) => Boolean(p) && String(p).startsWith('/') && !String(p).includes('\n');
+
+export function swapScript({ pid, oldApp, newApp, backup, target = oldApp }) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('pid');
-  for (const p of [oldApp, newApp, backup]) if (!p || !String(p).startsWith('/') || String(p).includes('\n')) throw new Error('path');
+  for (const p of [oldApp, newApp, backup, target]) if (!pathOk(p)) throw new Error('path');
+  // target — the new app's place (its own name next to the old one, updateTarget);
+  // taken by the time the script runs — the old place
   return `#!/bin/sh
-# BotHub FiRe update: swap the app after it quits
+# FiRe Trading update: swap the app after it quits
 i=0
 while kill -0 ${pid} 2>/dev/null; do
   i=$((i+1)); [ $i -gt 120 ] && exit 1
   sleep 0.5
 done
+t=${q(target)}
+if [ "$t" != ${q(oldApp)} ] && [ -e "$t" ]; then t=${q(oldApp)}; fi
 rm -rf ${q(backup)}
 if ! mv ${q(oldApp)} ${q(backup)}; then open ${q(oldApp)}; exit 1; fi
-if ! mv ${q(newApp)} ${q(oldApp)}; then mv ${q(backup)} ${q(oldApp)}; open ${q(oldApp)}; exit 1; fi
-xattr -dr com.apple.quarantine ${q(oldApp)} 2>/dev/null
-open ${q(oldApp)}
+if ! mv ${q(newApp)} "$t"; then mv ${q(backup)} ${q(oldApp)}; open ${q(oldApp)}; exit 1; fi
+xattr -dr com.apple.quarantine "$t" 2>/dev/null
+open "$t"
 rm -rf ${q(backup)}
+exit 0
+`;
+}
+
+/**
+ * The rename script (/bin/sh), run detached when the app quits: wait for the
+ * process to end, then give the .app its own name (renamePlan). Does not start
+ * the app again; the name taken or the folder gone — nothing happens.
+ */
+export function renameScript({ pid, from, to }) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error('pid');
+  for (const p of [from, to]) if (!pathOk(p) || !String(p).endsWith('.app')) throw new Error('path');
+  if (dirOf(from) !== dirOf(to) || from === to) throw new Error('path');
+  return `#!/bin/sh
+# FiRe Trading: take the app's own name after it quits
+i=0
+while kill -0 ${pid} 2>/dev/null; do
+  i=$((i+1)); [ $i -gt 120 ] && exit 1
+  sleep 0.5
+done
+rm -f "$0"
+[ -e ${q(to)} ] && exit 0
+[ -d ${q(from)} ] || exit 0
+mv ${q(from)} ${q(to)} || exit 1
 exit 0
 `;
 }

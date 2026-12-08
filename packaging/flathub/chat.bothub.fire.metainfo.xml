@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>chat.bothub.fire</id>
-  <name>BotHub FiRe</name>
+  <name>FiRe Trading</name>
   <summary>Trading charts, indicators and alerts</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>LicenseRef-proprietary</project_license>
@@ -9,7 +9,7 @@
     <name>BotHub FiRe</name>
   </developer>
   <description>
-    <p>The desktop app of BotHub FiRe: the FiRe Trading terminal with candlestick charts, more than a hundred indicators, drawing tools and your own scripts.</p>
+    <p>FiRe Trading by BotHub FiRe: the trading terminal with candlestick charts, more than a hundred indicators, drawing tools and your own scripts.</p>
     <ul>
       <li>Several chart windows side by side</li>
       <li>Price, indicator and drawing alerts as system notifications, also when the window is closed to the tray</li>
