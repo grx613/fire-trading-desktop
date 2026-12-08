@@ -1,7 +1,7 @@
 {
   "name": "bothub-fire",
   "productName": "FiRe Trading",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "FiRe Trading desktop app by BotHub FiRe: the trading terminal as an app of its own, alerts as system notifications, tray",
   "homepage": "https://fire.bothub.chat",
   "author": {

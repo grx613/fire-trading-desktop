@@ -75,7 +75,7 @@ test('our pages in a new window: app pages — a new app window, site pages — 
 test('the app is not the site: only the terminal, sign-in and /api stay in the window', () => {
   const A = 'https://fire.bothub.chat/en/app/desktop/trading';
   // app pages and sign-in — as they are
-  for (const u of [A, `${A}?s=AAPL`, 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading', 'https://fire.bothub.chat/auth/yandex/callback?code=1', 'https://fire.bothub.chat/ru/me', 'https://fire.bothub.chat/api/export/x.csv', 'https://fire.bothub.chat/logout']) {
+  for (const u of [A, `${A}?s=AAPL`, 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading', 'https://fire.bothub.chat/auth/yandex/callback?code=1', 'https://fire.bothub.chat/ru/me', 'https://fire.bothub.chat/api/export/x.csv', 'https://fire.bothub.chat/logout', 'https://fire.bothub.chat/ru/logout', 'https://fire.bothub.ru/fr/logout', 'https://fire.bothub.chat/ru/me/logout-all']) {
     assert.equal(appUrlFor(u), new URL(u).href, u);
     assert.deepEqual(decideNavigation({ from: A, to: u }), { action: 'allow', authFlow: false });
   }
@@ -84,7 +84,7 @@ test('the app is not the site: only the terminal, sign-in and /api stay in the w
   assert.equal(appUrlFor('https://fire.bothub.chat/fr/trading/s/Ab3_x'), 'https://fire.bothub.chat/fr/app/desktop/trading?shared=Ab3_x');
   assert.deepEqual(decideNavigation({ from: A, to: 'https://fire.bothub.chat/es/trading' }), { action: 'rewrite', url: 'https://fire.bothub.chat/es/app/desktop/trading', authFlow: false });
   // news, forum, markets, the home page — the system browser
-  for (const u of ['https://fire.bothub.chat/en', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.ru/ru/ticker/ru/SBER', 'https://fire.bothub.chat/en/trading/custom-indicators', 'https://fire.bothub.chat/en/app', 'https://fire.bothub.chat/en/app/android/trading']) {
+  for (const u of ['https://fire.bothub.chat/en', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.ru/ru/ticker/ru/SBER', 'https://fire.bothub.chat/en/trading/custom-indicators', 'https://fire.bothub.chat/en/app', 'https://fire.bothub.chat/en/app/android/trading', 'https://fire.bothub.chat/ru/logout/x', 'https://fire.bothub.chat/xx/logout']) {
     assert.equal(appUrlFor(u), null, u);
     assert.equal(decideNavigation({ from: A, to: u }).action, 'external', u);
   }

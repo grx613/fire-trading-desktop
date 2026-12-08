@@ -73,7 +73,8 @@ const LOGIN_PATH = /^\/(?:(?:ru|en|es|fr)\/)?(?:login|register|me|auth)(?:\/|$)/
 export const PLATFORM = 'desktop';
 export const APP_COOKIE = 'fireapp';
 const APP_PATH = /^\/(?:(?:ru|en|es|fr)\/)?app\/desktop(?:\/|$)/;
-const IN_APP = /^\/(?:api\/|logout$)/;
+// /logout with a language too: the «Log out» button of «Me» posts to /<lang>/logout
+const IN_APP = /^\/(?:api\/|(?:(?:ru|en|es|fr)\/)?logout$)/;
 const SECTION_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:alerts|portfolio)(?:\/|$)/;
 // The site's terminal and a shared chart: the same thing in the app terminal
 const SITE_TRADING = /^\/(?:(ru|en|es|fr)\/)?trading\/?$/;

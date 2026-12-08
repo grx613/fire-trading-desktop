@@ -56,6 +56,7 @@ import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hash
 import { APP_NAME, LEGACY_NAME, internalName, profileDir } from './profile.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
+import { SESSION_COOKIE, accountStateOf, freshSince, isSessionCookie, isSignedIn, pageAfterAccountChange } from './account-sync.js';
 
 const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -117,6 +118,7 @@ function start() {
   const authFlow = new Map(); // webContents.id → time the sign-in started
   const navCur = new Map(); // webContents.id → address of the navigation in progress
   const offline = new Map(); // webContents.id → address to retry
+  const navAt = new Map(); // webContents.id → { start, commit }: times of its last main-frame navigation
   const notifyGate = createNotifyGate();
   const usage = createCounter();
   const shown = new Map(); // tag → Notification (kept so the click handler is not collected)
@@ -197,15 +199,21 @@ function start() {
       });
       if (CHECK) c.setAudioMuted(true);
     }
-    layoutSection(win);
     const c = s.view.webContents;
     if (c.getURL() !== url) c.loadURL(url).catch(() => {});
     else if (sectionOf(url) === 'favorites' || sectionOf(url) === 'alerts') c.reload();
+    revealSection(win);
+    usage.add('section');
+  }
+  // The section view comes to the front as it is (no new address)
+  function revealSection(win) {
+    const s = win && !win.isDestroyed() && sections.get(win);
+    if (!s) return;
+    layoutSection(win);
     s.view.setVisible(true);
     s.on = true;
-    c.focus();
-    win.setTitle(c.getTitle() || APP_NAME);
-    usage.add('section');
+    s.view.webContents.focus();
+    win.setTitle(s.view.webContents.getTitle() || APP_NAME);
   }
   function hideSection(win) {
     const s = win && sections.get(win);
@@ -230,7 +238,7 @@ function start() {
     // Sign-in through the system browser: the app's button and Google
     if (kind === 'navigate' && isBrowserLoginStart(to)) {
       e.preventDefault();
-      browserLogin();
+      browserLogin(loginOrigin(null, contents));
       return;
     }
     // A section of the app from the rail or a link: the terminal is not reloaded
@@ -259,9 +267,13 @@ function start() {
     e.preventDefault();
     if (d.action === 'rewrite') {
       setAuth(contents.id, false);
-      contents.loadURL(d.url).catch(() => {});
+      // A server redirect to a site page in the section view (the site's «Log out»
+      // ends on its home page): the view stays a section — «Me» — rather than
+      // turn into a second terminal
+      const url = isSectionView(contents) && sectionOf(d.url) === 'trading' && kind === 'redirect' ? sectionUrl('me', d.url, { lang: lang(), host: host() }) : d.url;
+      contents.loadURL(url).catch(() => {});
     } else if (d.action === 'external') openExternal(to);
-    else if (d.action === 'google') googleDialog(BrowserWindow.fromWebContents(contents), from);
+    else if (d.action === 'google') browserLogin(loginOrigin(null, contents));
   };
 
   // Safety net: whatever way a window got to a page (history, a missed event),
@@ -294,11 +306,20 @@ function start() {
     contents.on('will-navigate', (e, url) => onNavigate(contents, e, e.url || url, 'navigate'));
     contents.on('will-redirect', (e, url) => onNavigate(contents, e, e.url || url, 'redirect'));
     contents.on('did-navigate', (_e, url) => guardLoaded(contents, url));
+    // When the page last asked for its address and got it (account-sync.js: a
+    // page that did so after the session cookie changed is not reloaded once more)
+    const noteNav = (e, _url, isInPlace, isMainFrame) => {
+      if ((e?.isMainFrame ?? isMainFrame) && !(e?.isSameDocument ?? isInPlace)) navAt.set(contents.id, { ...navAt.get(contents.id), start: Date.now() });
+    };
+    contents.on('did-start-navigation', noteNav);
+    contents.on('did-redirect-navigation', noteNav);
+    contents.on('did-navigate', () => navAt.set(contents.id, { ...navAt.get(contents.id), commit: Date.now() }));
     contents.on('will-attach-webview', (e) => e.preventDefault());
     contents.on('destroyed', () => {
       authFlow.delete(contents.id);
       navCur.delete(contents.id);
       offline.delete(contents.id);
+      navAt.delete(contents.id);
     });
     contents.setWindowOpenHandler(({ url }) => {
       const d = decideWindowOpen({ opener: contents.getURL(), to: url, authFlow: inAuth(contents.id) });
@@ -320,7 +341,7 @@ function start() {
         };
       }
       if (d === 'external') openExternal(url);
-      else if (d === 'google') browserLogin();
+      else if (d === 'google') browserLogin(loginOrigin(null, contents));
       return { action: 'deny' };
     });
     contents.on('did-create-window', (child) => {
@@ -496,7 +517,7 @@ function start() {
         return openExternal(sectionUrl('privacy', cur, fallback));
       case 'login':
         usage.add('login');
-        return browserLogin();
+        return browserLogin(loginOrigin(win, null));
       case 'login-window':
         // The sign-in page in the window (phrase, Telegram, Yandex, VK; Google — through the browser)
         usage.add('login');
@@ -684,8 +705,64 @@ function start() {
   async function signOut() {
     usage.add('logout');
     const ses = session.defaultSession;
-    await Promise.all(OUR_HOSTS.map((h) => ses.cookies.remove(`https://${h}/`, 'bd_session').catch(() => {})));
-    reloadOurPages();
+    await Promise.all(OUR_HOSTS.map((h) => ses.cookies.remove(`https://${h}/`, SESSION_COOKIE).catch(() => {})));
+    await syncAccount({ force: true });
+  }
+
+  // ---------- the account of the cookie jar (account-sync.js) ----------
+  // Whatever signs the app in or out — the browser sign-in, a sign-in page in
+  // the window, the Telegram popup, the menu, the site's «Log out» and «Log out
+  // everywhere» — changes the session cookie. Every page of ours drawn for the
+  // previous account is drawn again: the terminal and the section view of each
+  // window, shown or hidden; a sign-in page goes where it was taking the person.
+  let account = null; // the last seen accountStateOf; null — not read yet
+  let accountChain = Promise.resolve();
+  let accountTimer = null;
+  const readAccount = () => session.defaultSession.cookies.get({ name: SESSION_COOKIE }).then(accountStateOf, () => null);
+  function refreshForAccount(signedIn, changedAt) {
+    for (const w of windows) {
+      if (w.isDestroyed()) continue;
+      for (const [c, role] of [
+        [w.webContents, 'terminal'],
+        [sections.get(w)?.view.webContents, 'section'],
+      ]) {
+        if (!c || c.isDestroyed() || freshSince({ ...navAt.get(c.id), loading: c.isLoading() }, changedAt)) continue;
+        const cur = offline.get(c.id) || c.getURL();
+        const next = pageAfterAccountChange(cur, { signedIn, role, lang: lang(), host: host() });
+        if (!next) continue;
+        if (next.load || offline.has(c.id)) c.loadURL(next.load || cur).catch(() => {});
+        else c.reload();
+      }
+    }
+  }
+  // force — the app itself signed in or out: draw again even when the cookie
+  // names the same account (a sign-in after the old one stopped working)
+  function syncAccount({ force = false, changedAt = Date.now() } = {}) {
+    accountChain = accountChain
+      .then(async () => {
+        const now = await readAccount();
+        if (now == null) return;
+        const was = account;
+        account = now;
+        if (!force && (was === null || was === now)) return;
+        refreshForAccount(isSignedIn(now), changedAt);
+      })
+      .catch(() => {});
+    return accountChain;
+  }
+  function watchAccount() {
+    session.defaultSession.cookies.on('changed', (_e, cookie) => {
+      if (!isSessionCookie(cookie)) return;
+      // A sign-in sets the cookie, a re-set removes and adds it: one pass after
+      // the burst; pages that got their address after its last change are fresh
+      const changedAt = Date.now();
+      clearTimeout(accountTimer);
+      accountTimer = setTimeout(() => {
+        accountTimer = null;
+        syncAccount({ changedAt });
+      }, 300);
+    });
+    return syncAccount();
   }
 
   // ---------- sign-in through the system browser (browser-login.js) ----------
@@ -708,8 +785,24 @@ function start() {
     await ses.cookies.set(cookie);
     return cookie;
   }
+  // Where a sign-in started: the window and its place in it (the section view
+  // or the terminal). After the sign-in the person is shown that place again.
+  const loginOrigin = (win, contents) => {
+    let w = win || ownerOf(contents) || BrowserWindow.getFocusedWindow() || mainWindow();
+    if (w && !windows.has(w)) w = mainWindow(); // a provider's popup: its app window is the main one
+    return { win: w, view: contents ? isSectionView(contents) : Boolean(w && sections.get(w)?.on) };
+  };
+  function showOrigin(origin) {
+    const w = origin?.win && !origin.win.isDestroyed() && windows.has(origin.win) ? origin.win : null;
+    const win = showWindow(w || undefined);
+    if (w) {
+      if (origin.view) revealSection(w);
+      else hideSection(w);
+    }
+    return win;
+  }
   let loginStarting = false;
-  async function browserLogin() {
+  async function browserLogin(origin = loginOrigin(null, null)) {
     if (loginStarting) return;
     loginStarting = true;
     usage.add('login');
@@ -726,8 +819,8 @@ function start() {
           const ok = Boolean(await redeemCode(h, p, code).catch(() => null));
           if (ok) {
             loginFlow = null;
-            reloadOurPages();
-            const win = showWindow();
+            await syncAccount({ force: true });
+            const win = showOrigin(origin);
             if (isMac) app.focus({ steal: true });
             else win?.focus();
             try {
@@ -1087,7 +1180,7 @@ function start() {
     }
 
     const hidden = !SELFTEST && autostart.startedHidden();
-    appCookies().then(() => {
+    Promise.all([appCookies(), watchAccount()]).then(() => {
       const win = createWindow(startUrl({ lang: lang(), host: host() }), { hidden });
       if (SELFTEST) runSelftest(win);
       else {
