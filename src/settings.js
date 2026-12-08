@@ -1,11 +1,16 @@
 // App settings: a small JSON file in the user data folder. Only the app's own
-// choices live here (language, site address, autostart, window size) — never
-// passwords, cookies or anything of the account: the site keeps those itself.
+// choices live here (language, site address, autostart, window size, theme, the
+// random install number of the usage statistics and whether to send them) —
+// never passwords, cookies or anything of the account: the site keeps those itself.
 import fs from 'node:fs';
 import path from 'node:path';
 import { LANGS, OUR_HOSTS } from './nav-rules.js';
+import { isInstallId } from './stats.js';
 
-const DEFAULTS = { lang: null, host: OUR_HOSTS[0], autostart: false, bounds: null, trayHintShown: false };
+// Themes of the site (the `theme` cookie of the site; lib/themes.js there)
+export const THEMES = ['aurora', 'aurora-light', 'portfolio', 'space', 'beach', 'forest', 'city', 'bunker', 'excel'];
+
+const DEFAULTS = { lang: null, host: OUR_HOSTS[0], autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true };
 
 export function normSettings(raw) {
   const s = { ...DEFAULTS };
@@ -14,6 +19,9 @@ export function normSettings(raw) {
   if (OUR_HOSTS.includes(raw.host)) s.host = raw.host;
   s.autostart = raw.autostart === true;
   s.trayHintShown = raw.trayHintShown === true;
+  if (THEMES.includes(raw.theme)) s.theme = raw.theme;
+  if (isInstallId(raw.installId)) s.installId = raw.installId;
+  s.stats = raw.stats !== false;
   const b = raw.bounds;
   if (b && [b.x, b.y, b.width, b.height].every((v) => Number.isFinite(v)) && b.width >= 400 && b.height >= 300 && b.width <= 20000 && b.height <= 20000) {
     s.bounds = { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height), maximized: b.maximized === true };

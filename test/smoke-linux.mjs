@@ -102,5 +102,5 @@ try {
   res = JSON.parse(fs.readFileSync(report, 'utf8'));
 } catch {}
 console.log(JSON.stringify({ code, seconds: Math.round((Date.now() - t0) / 1000), out, ...res }, null, 2));
-const ok = code === 0 && res?.ok && new RegExp(`^https://fire\\.bothub\\.chat/${lang}/trading`).test(res.url || '') && /FiReDesktop\//.test(res.ua || '') && !/BotHub ?FiRe\//.test(res.ua || '');
+const ok = code === 0 && res?.ok && new RegExp(`^https://fire\\.bothub\\.chat/${lang}/app/desktop/trading`).test(res.url || '') && /FiReDesktop\//.test(res.ua || '') && !/BotHub ?FiRe\//.test(res.ua || '');
 process.exit(ok ? 0 : 1);

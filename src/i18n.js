@@ -1,5 +1,5 @@
-// Strings of the app itself (tray menu, dialogs, notifications). The pages are
-// the site's own and come in the language chosen there.
+// Strings of the app itself (menu bar, tray menu, dialogs, notifications). The
+// pages are the site's own and come in the language chosen there.
 
 const STRINGS = {
   open: { ru: 'Открыть FiRe', en: 'Open FiRe', es: 'Abrir FiRe', fr: 'Ouvrir FiRe' },
@@ -43,6 +43,20 @@ const STRINGS = {
     es: 'Ya está disponible la versión {v}. Haz clic para descargarla desde la página de versiones.',
     fr: 'La version {v} est disponible. Cliquez pour la télécharger depuis la page des versions.',
   },
+  updateTo: { ru: 'Перезапустить и обновить до {v}', en: 'Restart and update to {v}', es: 'Reiniciar y actualizar a {v}', fr: 'Redémarrer et mettre à jour vers {v}' },
+  downloadVersion: { ru: 'Скачать версию {v}', en: 'Download version {v}', es: 'Descargar la versión {v}', fr: 'Télécharger la version {v}' },
+  updateDownloading: {
+    ru: 'Скачиваем версию {v}. Когда она будет готова, в меню «Помощь» появится «Перезапустить и обновить».',
+    en: 'Downloading version {v}. When it is ready, “Restart and update” appears in the Help menu.',
+    es: 'Descargando la versión {v}. Cuando esté lista, aparecerá «Reiniciar y actualizar» en el menú Ayuda.',
+    fr: 'Téléchargement de la version {v}. Une fois prête, « Redémarrer et mettre à jour » apparaîtra dans le menu Aide.',
+  },
+  updateNoWrite: {
+    ru: 'Обновиться само приложение не может: оно запущено с образа диска, из «Загрузок» или из папки без права записи. Перетащите BotHub FiRe в «Программы», запустите оттуда — и дальше обновления будут ставиться одной кнопкой. Новую версию можно скачать и со страницы выпусков.',
+    en: 'The app cannot update itself: it runs from the disk image, from Downloads or from a folder it cannot write to. Drag BotHub FiRe into Applications and start it from there — after that updates install with one button. You can also download the new version from the releases page.',
+    es: 'La aplicación no puede actualizarse sola: se ejecuta desde la imagen de disco, desde Descargas o desde una carpeta sin permiso de escritura. Arrastra BotHub FiRe a Aplicaciones y ábrela desde allí: a partir de entonces las actualizaciones se instalan con un botón. También puedes descargar la nueva versión desde la página de versiones.',
+    fr: 'L’application ne peut pas se mettre à jour seule : elle tourne depuis l’image disque, depuis Téléchargements ou depuis un dossier sans droit d’écriture. Glissez BotHub FiRe dans Applications et lancez-la de là — ensuite, les mises à jour s’installent d’un clic. Vous pouvez aussi télécharger la nouvelle version depuis la page des versions.',
+  },
   upToDate: { ru: 'У вас последняя версия ({v}).', en: 'You have the latest version ({v}).', es: 'Tienes la última versión ({v}).', fr: 'Vous avez la dernière version ({v}).' },
   updateError: {
     ru: 'Не удалось проверить обновления. Попробуйте позже.',
@@ -74,6 +88,41 @@ const STRINGS = {
     fr: 'Vérifiez votre connexion Internet. L’application réessaiera dans une demi-minute.',
   },
   retry: { ru: 'Повторить', en: 'Try again', es: 'Reintentar', fr: 'Réessayer' },
+  // Menu bar
+  menuFile: { ru: 'Файл', en: 'File', es: 'Archivo', fr: 'Fichier' },
+  menuView: { ru: 'Вид', en: 'View', es: 'Ver', fr: 'Affichage' },
+  menuAccount: { ru: 'Счёт', en: 'Account', es: 'Cuenta', fr: 'Compte' },
+  menuHelp: { ru: 'Помощь', en: 'Help', es: 'Ayuda', fr: 'Aide' },
+  newTab: { ru: 'Новая вкладка графика', en: 'New chart tab', es: 'Nueva pestaña de gráfico', fr: 'Nouvel onglet de graphique' },
+  closeWindow: { ru: 'Закрыть окно', en: 'Close window', es: 'Cerrar ventana', fr: 'Fermer la fenêtre' },
+  fullscreen: { ru: 'Во весь экран', en: 'Full screen', es: 'Pantalla completa', fr: 'Plein écran' },
+  theme: { ru: 'Тема', en: 'Theme', es: 'Tema', fr: 'Thème' },
+  zoom: { ru: 'Масштаб', en: 'Zoom', es: 'Zoom', fr: 'Zoom' },
+  signIn: { ru: 'Войти…', en: 'Sign in…', es: 'Iniciar sesión…', fr: 'Se connecter…' },
+  signOut: { ru: 'Выйти из аккаунта', en: 'Sign out', es: 'Cerrar sesión', fr: 'Se déconnecter' },
+  openSite: { ru: 'Открыть сайт в браузере', en: 'Open the site in browser', es: 'Abrir el sitio en el navegador', fr: 'Ouvrir le site dans le navigateur' },
+  howTo: { ru: 'Как пользоваться', en: 'How to use', es: 'Cómo usarlo', fr: 'Mode d’emploi' },
+  scriptsHelp: { ru: 'Свои индикаторы и стратегии', en: 'Custom indicators and strategies', es: 'Indicadores y estrategias propios', fr: 'Indicateurs et stratégies personnalisés' },
+  feedback: { ru: 'Написать нам', en: 'Contact us', es: 'Escríbenos', fr: 'Nous écrire' },
+  privacy: { ru: 'Политика конфиденциальности', en: 'Privacy policy', es: 'Política de privacidad', fr: 'Politique de confidentialité' },
+  sendStats: { ru: 'Отправлять анонимную статистику', en: 'Send anonymous usage statistics', es: 'Enviar estadísticas anónimas de uso', fr: 'Envoyer des statistiques d’utilisation anonymes' },
+  about: { ru: 'О программе', en: 'About', es: 'Acerca de', fr: 'À propos' },
+  aboutText: {
+    ru: 'BotHub FiRe {v} — терминал FiRe Trading для компьютера.',
+    en: 'BotHub FiRe {v} — the FiRe Trading terminal for your computer.',
+    es: 'BotHub FiRe {v}: el terminal FiRe Trading para tu ordenador.',
+    fr: 'BotHub FiRe {v} — le terminal FiRe Trading pour ordinateur.',
+  },
+  // Themes of the site
+  'theme:aurora': { ru: 'Аврора', en: 'Aurora', es: 'Aurora', fr: 'Aurore' },
+  'theme:aurora-light': { ru: 'Аврора светлая', en: 'Aurora Light', es: 'Aurora clara', fr: 'Aurore claire' },
+  'theme:portfolio': { ru: 'Портфель', en: 'Portfolio', es: 'Cartera', fr: 'Portefeuille' },
+  'theme:space': { ru: 'Космос', en: 'Space', es: 'Espacio', fr: 'Espace' },
+  'theme:beach': { ru: 'Пляж', en: 'Beach', es: 'Playa', fr: 'Plage' },
+  'theme:forest': { ru: 'Лес', en: 'Forest', es: 'Bosque', fr: 'Bois' },
+  'theme:city': { ru: 'Небоскрёбы', en: 'Skyscrapers', es: 'Rascacielos', fr: 'Gratte-ciel' },
+  'theme:bunker': { ru: 'Бункер', en: 'Bunker', es: 'Búnker', fr: 'Bunker' },
+  'theme:excel': { ru: 'Excel', en: 'Excel', es: 'Excel', fr: 'Excel' },
 };
 
 export const KEYS = Object.keys(STRINGS);

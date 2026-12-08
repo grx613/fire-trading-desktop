@@ -64,6 +64,45 @@ export function classifyUrl(u) {
 // a language prefix.
 const LOGIN_PATH = /^\/(?:(?:ru|en|es|fr)\/)?(?:login|register|me|auth)(?:\/|$)/;
 
+// The app is a product of its own, not a copy of the site. Inside its window
+// live only: the app terminal (/<lang>/app/desktop/…), the sign-in pages (the
+// site draws them bare for the app — the `fireapp` cookie) and /api/… (files
+// the terminal saves). Every other page of the site (news, forum, markets…)
+// opens in the system browser.
+export const PLATFORM = 'desktop';
+export const APP_COOKIE = 'fireapp';
+const APP_PATH = /^\/(?:(?:ru|en|es|fr)\/)?app\/desktop(?:\/|$)/;
+const IN_APP = /^\/(?:api\/|logout$)/;
+// The site's terminal and a shared chart: the same thing in the app terminal
+const SITE_TRADING = /^\/(?:(ru|en|es|fr)\/)?trading\/?$/;
+const SITE_SHARED = /^\/(?:(ru|en|es|fr)\/)?trading\/s\/([A-Za-z0-9_-]{1,40})\/?$/;
+
+/**
+ * The address an address of our site has inside the app window: the same
+ * address (an app page), the app terminal for the site's terminal and a shared
+ * chart (/trading?s=… keeps its query, /trading/s/<id> → ?shared=<id>), or null —
+ * a page of the site, it goes to the system browser.
+ */
+export function appUrlFor(u) {
+  if (!isOurUrl(u)) return null;
+  const url = parse(u);
+  const p = url.pathname;
+  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p)) return url.href;
+  let m = SITE_TRADING.exec(p);
+  if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading${url.search}`;
+  m = SITE_SHARED.exec(p);
+  if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading?shared=${m[2]}`;
+  return null;
+}
+
+/** The site page of an app address, for «Open the site in the browser». */
+export function siteUrlFor(u, fallback = {}) {
+  const cur = isOurUrl(u) ? parse(u) : null;
+  const host = cur ? cur.hostname : OUR_HOSTS.includes(fallback.host) ? fallback.host : DEFAULT_HOST;
+  const lang = langFromUrl(u) || (LANGS.includes(fallback.lang) ? fallback.lang : 'en');
+  return `https://${host}/${lang}/trading`;
+}
+
 /** Is this a sign-in page of our site (the only place a sign-in flow may start from). */
 export function isLoginPage(u) {
   if (!isOurUrl(u)) return false;
@@ -74,12 +113,22 @@ export function isLoginPage(u) {
  * A navigation of the main frame of a window (a link, a form, a server redirect).
  * from — the page (or the redirected address) the navigation comes from,
  * to — where it goes, authFlow — the window is in the middle of a sign-in.
- * Answer: { action: 'allow' | 'external' | 'google' | 'block', authFlow }.
+ * redirect — a server redirect (not a click).
+ * Answer: { action: 'allow' | 'rewrite' | 'external' | 'google' | 'block', authFlow, url? }.
+ * 'rewrite' — load `url` (the app address of that page) instead;
  * 'external' — open `to` in the system browser and keep the window where it is.
  */
-export function decideNavigation({ from, to, authFlow = false }) {
+export function decideNavigation({ from, to, authFlow = false, redirect = false }) {
   const kind = classifyUrl(to);
-  if (kind === 'ours') return { action: 'allow', authFlow: false };
+  if (kind === 'ours') {
+    const inApp = appUrlFor(to);
+    if (inApp === parse(to).href) return { action: 'allow', authFlow: false };
+    if (inApp) return { action: 'rewrite', url: inApp, authFlow: false };
+    // A server redirect to a site page (sign-in finished with no way back):
+    // the window goes to the terminal rather than stay on a half-done step
+    if (redirect) return { action: 'rewrite', url: startUrl({ lang: langFromUrl(to) || 'en', host: parse(to).hostname }), authFlow: false };
+    return { action: 'external', authFlow: false };
+  }
   if (kind === 'auth') {
     if (authFlow) return { action: 'allow', authFlow: true };
     if (isLoginPage(from)) return { action: 'allow', authFlow: true };
@@ -92,12 +141,13 @@ export function decideNavigation({ from, to, authFlow = false }) {
 
 /**
  * window.open / target=_blank from a page.
- * Answer: 'window' (a new app window with our page), 'auth-popup' (the sign-in
+ * Answer: 'window' (a new app window with the app address of our page —
+ * appUrlFor), 'auth-popup' (the sign-in
  * popup of a provider, in a sandboxed child window), 'external', 'google', 'block'.
  */
 export function decideWindowOpen({ opener, to, authFlow = false }) {
   const kind = classifyUrl(to);
-  if (kind === 'ours') return 'window';
+  if (kind === 'ours') return appUrlFor(to) ? 'window' : 'external';
   if (kind === 'auth') {
     const host = parse(to).hostname.toLowerCase();
     if (underDomain(host, AUTH_POPUP_DOMAINS) && (isLoginPage(opener) || authFlow)) return 'auth-popup';
@@ -138,16 +188,29 @@ export function langFromUrl(u) {
   return m ? m[1] : null;
 }
 
-/** The address the app opens: the FiRe Trading terminal in the chosen language on the chosen host. */
+/** The address the app opens: the app terminal (FiRe Trading on the whole window) in the chosen language on the chosen host. */
 export function startUrl({ lang, host } = {}) {
   const h = OUR_HOSTS.includes(host) ? host : DEFAULT_HOST;
   const l = LANGS.includes(lang) ? lang : 'en';
-  return `https://${h}/${l}/trading`;
+  return `https://${h}/${l}/app/${PLATFORM}/trading`;
 }
 
-/** A section of the site in the current language: the language and host follow the page. */
+/** The sign-in page in the app window; after it — back to `back` (an app address) or the terminal. */
+export function loginUrl(current, fallback = {}) {
+  const cur = isOurUrl(current) ? parse(current) : null;
+  const host = cur ? cur.hostname : OUR_HOSTS.includes(fallback.host) ? fallback.host : DEFAULT_HOST;
+  const lang = langFromUrl(current) || (LANGS.includes(fallback.lang) ? fallback.lang : 'en');
+  const back = cur && APP_PATH.test(cur.pathname) ? cur.pathname + cur.search : `/${lang}/app/${PLATFORM}/trading`;
+  return `https://${host}/${lang}/login?next=${encodeURIComponent(back)}`;
+}
+
+/**
+ * A section of the site in the current language: the language and host follow
+ * the page. 'trading' — the app terminal; the others are site pages for the
+ * system browser.
+ */
 export function sectionUrl(section, current, fallback = {}) {
-  const paths = { trading: 'trading', alerts: 'alerts', news: '', portfolio: 'portfolio' };
+  const paths = { trading: `app/${PLATFORM}/trading`, alerts: 'alerts', news: '', portfolio: 'portfolio', feedback: 'feedback', help: 'trading/custom-indicators', privacy: 'privacy' };
   if (!(section in paths)) return null;
   const cur = isOurUrl(current) ? parse(current) : null;
   const host = cur ? cur.hostname : OUR_HOSTS.includes(fallback.host) ? fallback.host : DEFAULT_HOST;
@@ -172,10 +235,8 @@ export const SHORTCUTS = [
   { action: 'fullscreen', key: 'F11' },
   { action: 'back', key: '[', mod: true },
   { action: 'forward', key: ']', mod: true },
+  { action: 'new-tab', key: 't', mod: true },
   { action: 'open-trading', key: '1', mod: true },
-  { action: 'open-alerts', key: '2', mod: true },
-  { action: 'open-news', key: '3', mod: true },
-  { action: 'open-portfolio', key: '4', mod: true },
   { action: 'copy-link', key: 'l', mod: true, shift: true },
 ];
 

@@ -1,19 +1,32 @@
-// BotHub FiRe for the desktop: a window onto the site (FiRe Trading terminal),
-// tray, alerts as system notifications while the window is closed, start at
-// login, several chart windows, shortcuts, auto-update.
+// BotHub FiRe for the desktop: the FiRe Trading terminal as an app of its own —
+// the terminal on the whole window (no menus, search or footer of the site, no
+// cookie banner, no third-party scripts), a native menu bar, tray, alerts as
+// system notifications while the window is closed, start at login, several
+// chart windows, shortcuts, auto-update, own anonymous usage statistics.
 //
-// The app holds no copy of the site: every page comes from fire.bothub.chat
-// (or the fire.bothub.ru mirror). What may open in the window, what goes to the
-// system browser and which permissions a page gets is decided by the pure rules
-// in nav-rules.js (tested without Electron).
+// The app holds no copy of the site: the terminal comes from the site's app
+// address (/<lang>/app/desktop/trading); the `fireapp` cookie the app sets in
+// its own cookie jar makes the site draw its sign-in pages bare as well. The
+// other pages of the site (news, forum, markets…) open in the system browser.
+// What may open in the window, what goes to the system browser and which
+// permissions a page gets is decided by the pure rules in nav-rules.js (tested
+// without Electron).
 import { app, BrowserWindow, Menu, Notification, Tray, clipboard, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import updaterPkg from 'electron-updater';
 import {
+  APP_COOKIE,
   OUR_HOSTS,
+  PLATFORM,
   accelerator,
+  appUrlFor,
+  loginUrl,
+  siteUrlFor,
   canOpenExternal,
   classifyUrl,
   createNotifyGate,
@@ -30,15 +43,16 @@ import {
   SHORTCUTS,
 } from './nav-rules.js';
 import { t } from './i18n.js';
-import { createSettings } from './settings.js';
+import { createSettings, THEMES } from './settings.js';
+import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_MS, PING_PATH } from './stats.js';
 import { createAutostart } from './autostart.js';
+import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, parseLatestYml, pickZip, plistInfo, replaceable, swapScript, unpackedOk } from './mac-update.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 
 const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS = path.join(here, '..', 'assets');
 const PRELOAD = path.join(here, 'preload.cjs');
-const RELEASES_URL = 'https://github.com/grx613/fire-trading-desktop/releases/latest';
 const AUTH_FLOW_MS = 10 * 60 * 1000;
 const isMac = process.platform === 'darwin';
 
@@ -63,6 +77,7 @@ function start() {
   const navCur = new Map(); // webContents.id → address of the navigation in progress
   const offline = new Map(); // webContents.id → address to retry
   const notifyGate = createNotifyGate();
+  const usage = createCounter();
   const shown = new Map(); // tag → Notification (kept so the click handler is not collected)
 
   const lang = () => settings.get('lang') || langFromLocale((app.getPreferredSystemLanguages?.() || [])[0] || app.getLocale());
@@ -80,7 +95,9 @@ function start() {
   const setAuth = (id, on) => (on ? authFlow.has(id) || authFlow.set(id, Date.now()) : authFlow.delete(id));
 
   const openExternal = (url) => {
-    if (canOpenExternal(url)) shell.openExternal(url).catch(() => {});
+    if (!canOpenExternal(url)) return;
+    usage.add('external');
+    shell.openExternal(url).catch(() => {});
   };
 
   const googleDialog = async (win, fromUrl) => {
@@ -100,14 +117,17 @@ function start() {
     if (e.isMainFrame === false) return; // frames inside our pages (sign-in widgets) live by the page's own rules
     if (offline.has(contents.id) && kind === 'navigate') offline.delete(contents.id);
     const from = kind === 'redirect' ? navCur.get(contents.id) || contents.getURL() : contents.getURL();
-    const d = decideNavigation({ from, to, authFlow: inAuth(contents.id) });
+    const d = decideNavigation({ from, to, authFlow: inAuth(contents.id), redirect: kind === 'redirect' });
     if (d.action === 'allow') {
       setAuth(contents.id, d.authFlow);
       navCur.set(contents.id, to);
       return;
     }
     e.preventDefault();
-    if (d.action === 'external') openExternal(to);
+    if (d.action === 'rewrite') {
+      setAuth(contents.id, false);
+      contents.loadURL(d.url).catch(() => {});
+    } else if (d.action === 'external') openExternal(to);
     else if (d.action === 'google') googleDialog(BrowserWindow.fromWebContents(contents), from);
   };
 
@@ -117,6 +137,12 @@ function start() {
     const kind = classifyUrl(url);
     if (kind === 'ours') {
       setAuth(contents.id, false);
+      // A page of the site, not of the app (history, a missed event): back to the app address
+      const inApp = appUrlFor(url);
+      if (inApp !== url) {
+        contents.loadURL(inApp || startUrl({ lang: langFromUrl(url) || lang(), host: host() })).catch(() => {});
+        return;
+      }
       const l = langFromUrl(url);
       if (l && l !== settings.get('lang')) {
         settings.set('lang', l);
@@ -143,7 +169,7 @@ function start() {
     contents.setWindowOpenHandler(({ url }) => {
       const d = decideWindowOpen({ opener: contents.getURL(), to: url, authFlow: inAuth(contents.id) });
       if (d === 'window') {
-        createWindow(url);
+        createWindow(appUrlFor(url));
         return { action: 'deny' };
       }
       if (d === 'auth-popup') {
@@ -186,11 +212,14 @@ function start() {
   // ---------- windows ----------
   function createWindow(url, { hidden = false } = {}) {
     const first = windows.size === 0;
-    const saved = first ? settings.get('bounds') : null;
+    // Size and place of the last moved or resized window; the next windows step aside
+    const saved = settings.get('bounds');
     const area = screen.getPrimaryDisplay().workAreaSize;
-    const bounds = saved && screen.getDisplayMatching(saved) ? saved : { width: Math.min(1440, area.width), height: Math.min(900, area.height) };
+    const fits = saved && screen.getDisplayMatching(saved);
+    const step = first ? 0 : 28 * (windows.size % 8);
+    const bounds = fits ? { ...saved, x: saved.x + step, y: saved.y + step } : { width: Math.min(1440, area.width), height: Math.min(900, area.height) };
     const win = new BrowserWindow({
-      ...(saved ? { x: bounds.x, y: bounds.y } : {}),
+      ...(fits ? { x: bounds.x, y: bounds.y } : {}),
       width: bounds.width,
       height: bounds.height,
       minWidth: 400,
@@ -199,13 +228,18 @@ function start() {
       backgroundColor: '#07080d',
       title: 'BotHub FiRe',
       icon: isMac ? undefined : iconPath('icon-512.png'),
-      autoHideMenuBar: true,
       webPreferences: webPrefs(),
     });
-    if (!isMac) win.setMenu(null);
     windows.add(win);
+    if (!first) usage.add('window');
     const contents = win.webContents;
-    if (saved?.maximized) win.maximize();
+    if (first && saved?.maximized) win.maximize();
+    let boundsTimer = null;
+    const keepBounds = () => {
+      clearTimeout(boundsTimer);
+      boundsTimer = setTimeout(() => !win.isDestroyed() && !win.isFullScreen() && saveBounds(win), 500);
+    };
+    for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, keepBounds);
     win.once('ready-to-show', () => {
       if (!hidden) win.show();
     });
@@ -229,7 +263,7 @@ function start() {
     });
 
     win.on('close', (e) => {
-      if (win === mainWindow()) saveBounds(win);
+      if (!win.isFullScreen()) saveBounds(win);
       if (quitting || SELFTEST) return;
       // The last window goes to the tray instead of closing: alerts keep coming
       if (windows.size === 1) {
@@ -241,10 +275,14 @@ function start() {
         }
       }
     });
-    win.on('closed', () => windows.delete(win));
+    win.on('closed', () => {
+      clearTimeout(boundsTimer);
+      windows.delete(win);
+    });
+    win.on('enter-full-screen', () => usage.add('fullscreen'));
 
     if (CHECK) contents.setAudioMuted(true);
-    contents.loadURL(isOurUrl(url) ? url : startUrl({ lang: lang(), host: host() })).catch(() => {});
+    contents.loadURL(appUrlFor(url) || startUrl({ lang: lang(), host: host() })).catch(() => {});
     return win;
   }
 
@@ -300,11 +338,28 @@ function start() {
         return c?.navigationHistory.canGoBack() && c.navigationHistory.goBack();
       case 'forward':
         return c?.navigationHistory.canGoForward() && c.navigationHistory.goForward();
+      case 'new-tab':
+        // The «+» of the tab strip (public/trading-host/app.js of the site)
+        return c?.executeJavaScript('window.__trading?.appNewTab?.()', true).catch(() => {});
       case 'open-trading':
-      case 'open-alerts':
-      case 'open-news':
-      case 'open-portfolio':
-        return c?.loadURL(sectionUrl(action.slice(5), cur, fallback)).catch(() => {});
+        return c?.loadURL(sectionUrl('trading', cur, fallback)).catch(() => {});
+      case 'how-to':
+        usage.add('tour');
+        return c?.executeJavaScript('window.__trading?.tour?.()', true).catch(() => {});
+      case 'open-site':
+        return openExternal(siteUrlFor(cur, fallback));
+      case 'help-scripts':
+      case 'feedback':
+        return openExternal(sectionUrl(action === 'feedback' ? 'feedback' : 'help', cur, fallback));
+      case 'privacy':
+        return openExternal(sectionUrl('privacy', cur, fallback));
+      case 'login':
+        usage.add('login');
+        return c?.loadURL(loginUrl(cur, fallback)).catch(() => {});
+      case 'logout':
+        return signOut();
+      case 'about':
+        return dialog.showMessageBox(win || undefined, { type: 'info', title: 'BotHub FiRe', message: 'BotHub FiRe', detail: t(lang(), 'aboutText', { v: app.getVersion() }) });
       case 'copy-link':
         if (isOurUrl(cur)) clipboard.writeText(cur);
         return;
@@ -316,7 +371,7 @@ function start() {
     const l = lang();
     const items = [];
     if (p.linkURL && /^https:/.test(p.linkURL)) {
-      if (isOurUrl(p.linkURL)) items.push({ label: t(l, 'openLinkNewWindow'), click: () => createWindow(p.linkURL) });
+      if (appUrlFor(p.linkURL)) items.push({ label: t(l, 'openLinkNewWindow'), click: () => createWindow(appUrlFor(p.linkURL)) });
       else items.push({ label: t(l, 'openInBrowser'), click: () => openExternal(p.linkURL) });
       items.push({ label: t(l, 'copyLink'), click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
     }
@@ -350,6 +405,7 @@ function start() {
         })),
       },
       { label: t(l, 'autostart'), type: 'checkbox', checked: settings.get('autostart'), click: (it) => setAutostart(it.checked) },
+      ...updateItems(),
       { label: t(l, 'checkUpdates'), click: () => checkUpdates(true) },
       { label: t(l, 'version', { v: app.getVersion() }), enabled: false },
       { type: 'separator' },
@@ -357,18 +413,79 @@ function start() {
     ]);
   }
 
+  // The menu bar: File, View, Account, Help (and the app menu on macOS). On
+  // Windows and Linux the shortcuts are handled by before-input-event (one
+  // action may have two keys), so the menu only shows them (registerAccelerator: false)
   function appMenu() {
-    if (!isMac) return null;
     const l = lang();
-    const item = (action, label) => {
+    const item = (action, label, extra = {}) => {
       const s = SHORTCUTS.find((x) => x.action === action);
-      return { label, accelerator: s ? accelerator(s) : undefined, click: () => runAction(action) };
+      return { label, accelerator: s ? accelerator(s) : undefined, registerAccelerator: isMac, click: () => runAction(action), ...extra };
     };
-    return Menu.buildFromTemplate([
-      {
+    const themeNow = settings.get('theme');
+    const file = {
+      label: t(l, 'menuFile'),
+      submenu: [
+        item('new-window', t(l, 'newWindow')),
+        item('new-tab', t(l, 'newTab')),
+        { type: 'separator' },
+        {
+          label: t(l, 'mirror'),
+          submenu: OUR_HOSTS.map((h) => ({ label: h, type: 'radio', checked: host() === h, click: () => switchHost(h) })),
+        },
+        { label: t(l, 'autostart'), type: 'checkbox', checked: settings.get('autostart'), click: (it) => setAutostart(it.checked) },
+        { type: 'separator' },
+        item('close-window', t(l, 'closeWindow')),
+        ...(isMac ? [] : [item('quit', t(l, 'quit'))]),
+      ],
+    };
+    const view = {
+      label: t(l, 'menuView'),
+      submenu: [
+        item('fullscreen', t(l, 'fullscreen'), isMac ? { accelerator: 'Ctrl+Cmd+F', registerAccelerator: true } : {}),
+        {
+          label: t(l, 'theme'),
+          submenu: THEMES.map((k) => ({ label: t(l, `theme:${k}`), type: 'radio', checked: themeNow === k, click: () => setTheme(k) })),
+        },
+        {
+          label: t(l, 'zoom'),
+          submenu: [item('zoom-in', t(l, 'zoomIn')), item('zoom-out', t(l, 'zoomOut')), item('zoom-reset', t(l, 'zoomReset'))],
+        },
+        { type: 'separator' },
+        item('reload', t(l, 'reload')),
+        item('back', t(l, 'back')),
+        item('forward', t(l, 'forward')),
+        item('copy-link', t(l, 'copyLink')),
+      ],
+    };
+    const account = {
+      label: t(l, 'menuAccount'),
+      submenu: [item('login', t(l, 'signIn')), item('logout', t(l, 'signOut')), { type: 'separator' }, item('open-site', t(l, 'openSite'))],
+    };
+    const help = {
+      label: t(l, 'menuHelp'),
+      ...(isMac ? { role: 'help' } : {}),
+      submenu: [
+        ...updateItems(),
+        item('how-to', t(l, 'howTo')),
+        item('help-scripts', t(l, 'scriptsHelp')),
+        item('feedback', t(l, 'feedback')),
+        { type: 'separator' },
+        { label: t(l, 'checkUpdates'), click: () => checkUpdates(true) },
+        { label: t(l, 'sendStats'), type: 'checkbox', checked: settings.get('stats'), click: (it) => settings.set('stats', it.checked) },
+        item('privacy', t(l, 'privacy')),
+        ...(isMac ? [] : [{ type: 'separator' }, item('about', t(l, 'about'))]),
+      ],
+    };
+    // The Edit menu only on macOS (Cmd+C/V in text fields need it there); on
+    // Windows and Linux its Ctrl+Z/Y would take the terminal's own undo and redo
+    const tpl = [file, ...(isMac ? [{ role: 'editMenu' }] : []), view, account, ...(isMac ? [{ role: 'windowMenu' }] : []), help];
+    if (isMac) {
+      tpl.unshift({
         label: 'BotHub FiRe',
         submenu: [
           { role: 'about' },
+          ...updateItems(),
           { label: t(l, 'checkUpdates'), click: () => checkUpdates(true) },
           { type: 'separator' },
           { role: 'hide' },
@@ -377,35 +494,71 @@ function start() {
           { type: 'separator' },
           item('quit', t(l, 'quit')),
         ],
-      },
-      { role: 'editMenu' },
-      {
-        label: 'FiRe',
-        submenu: [
-          item('new-window', t(l, 'newWindow')),
-          item('open-trading', 'FiRe Trading'),
-          item('open-alerts', t(l, 'alerts')),
-          item('open-news', 'FiRe News'),
-          item('open-portfolio', t(l, 'portfolio')),
-          { type: 'separator' },
-          item('reload', t(l, 'reload')),
-          item('back', t(l, 'back')),
-          item('forward', t(l, 'forward')),
-          item('copy-link', t(l, 'copyLink')),
-          { type: 'separator' },
-          item('zoom-in', t(l, 'zoomIn')),
-          item('zoom-out', t(l, 'zoomOut')),
-          item('zoom-reset', t(l, 'zoomReset')),
-          { role: 'togglefullscreen' },
-        ],
-      },
-      { role: 'windowMenu' },
-    ]);
+      });
+    }
+    return Menu.buildFromTemplate(tpl);
+  }
+
+  // ---------- the app's cookies on our site ----------
+  // `fireapp=desktop`: the site draws its sign-in pages bare for the app window.
+  // `theme`: the theme chosen in View → Theme (the site's own cookie). Both live
+  // only in the app's cookie jar — the browser of the same person never gets them.
+  const YEAR = 365 * 24 * 3600;
+  const setCookie = (h, name, value) =>
+    session.defaultSession.cookies
+      .set({ url: `https://${h}/`, name, value, path: '/', secure: true, sameSite: 'lax', expirationDate: Math.floor(Date.now() / 1000) + YEAR })
+      .catch(() => {});
+  const appCookies = () => Promise.all(OUR_HOSTS.flatMap((h) => [setCookie(h, APP_COOKIE, PLATFORM), ...(settings.get('theme') ? [setCookie(h, 'theme', settings.get('theme'))] : [])]));
+
+  async function setTheme(k) {
+    if (!THEMES.includes(k)) return;
+    settings.set('theme', k);
+    usage.add('theme');
+    await Promise.all(OUR_HOSTS.map((h) => setCookie(h, 'theme', k)));
+    for (const w of windows) if (isOurUrl(w.webContents.getURL())) w.webContents.reload();
+    rebuildMenus();
+  }
+
+  // Sign out: the session cookie of the site lives only in this cookie jar
+  // (the site keeps no server-side session for it) — removing it is the same
+  // as «Log out» on the site. The windows reload as a guest.
+  async function signOut() {
+    usage.add('logout');
+    const ses = session.defaultSession;
+    await Promise.all(OUR_HOSTS.map((h) => ses.cookies.remove(`https://${h}/`, 'bd_session').catch(() => {})));
+    for (const w of windows) if (isOurUrl(w.webContents.getURL())) w.webContents.reload();
+  }
+
+  // ---------- own usage statistics (stats.js) ----------
+  let pingBusy = false;
+  function ping(first = false) {
+    if (SELFTEST || !settings.get('stats') || pingBusy) return;
+    if (!first && !usage.size()) return;
+    const ev = usage.take();
+    if (first) ev.launch = 1;
+    let id = settings.get('installId');
+    if (!id) {
+      id = newInstallId();
+      settings.set('installId', id);
+    }
+    pingBusy = true;
+    session.defaultSession
+      .fetch(`https://${host()}${PING_PATH}`, {
+        method: 'POST',
+        // Cookies of the app jar go along: the site sees only «signed in or not»
+        credentials: 'include',
+        headers: { [HEADER]: headerValue(app.getVersion()), 'Content-Type': 'text/plain' },
+        body: pingBody({ id, os: process.platform, arch: process.arch, lang: lang(), ev }),
+      })
+      .catch(() => {})
+      .finally(() => {
+        pingBusy = false;
+      });
   }
 
   function rebuildMenus() {
     if (tray) tray.setContextMenu(trayMenu());
-    if (isMac) Menu.setApplicationMenu(appMenu());
+    Menu.setApplicationMenu(appMenu());
   }
 
   function switchHost(h) {
@@ -457,46 +610,164 @@ function start() {
     }
     n.show();
   });
+  ipcMain.on('fire:usage', (e, o) => {
+    if (fromOurPage(e)) usage.addAll(o);
+  });
   ipcMain.on('fire:unread', (e, n) => {
     if (fromOurPage(e) && Number.isInteger(n) && n >= 0) setUnread(n);
   });
 
-  // ---------- updates (GitHub Releases) ----------
-  let updatePrompted = false;
-  function checkUpdates(manual = false) {
-    if (!app.isPackaged || SELFTEST) return;
+  // ---------- updates (GitHub Releases): one button, like Telegram Desktop ----------
+  // Windows (NSIS) and Linux (AppImage): electron-updater downloads by itself.
+  // macOS without a Developer ID: our own download, check and swap (mac-update.js).
+  // When the update is ready — a notification and «Restart and update to X» at
+  // the top of the Help menu, the tray menu and (macOS) the app menu. Nothing
+  // restarts without the person pressing it.
+  const update = { ready: null, manual: null, busy: false, reason: null, swap: null };
+  function updateItems() {
     const l = lang();
-    // macOS without a Developer ID signature cannot install updates by itself
-    // (Squirrel.Mac checks the signature): only tell about the new version.
-    autoUpdater.autoDownload = !isMac;
+    if (update.ready) return [{ label: t(l, 'updateTo', { v: update.ready }), click: () => installUpdate() }, { type: 'separator' }];
+    if (update.manual) return [{ label: t(l, 'downloadVersion', { v: update.manual }), click: () => openExternal(RELEASES_URL) }, { type: 'separator' }];
+    return [];
+  }
+  function announce(key, v, onClick) {
+    if (!Notification.isSupported()) return;
+    const n = new Notification({ title: 'BotHub FiRe', body: t(lang(), key, { v }), icon: iconPath('icon-192.png') });
+    n.on('click', onClick);
+    n.show();
+  }
+  function updateReady(v, swap = null) {
+    if (update.ready === v) return;
+    update.ready = v;
+    update.manual = null;
+    update.swap = swap;
+    rebuildMenus();
+    announce('updateReady', v, () => installUpdate());
+  }
+  function installUpdate() {
+    if (!update.ready) return;
+    if (!isMac) {
+      quitting = true;
+      return autoUpdater.quitAndInstall();
+    }
+    const sw = update.swap;
+    if (!sw) return;
+    try {
+      const script = path.join(sw.dir, 'swap.sh');
+      fs.writeFileSync(script, swapScript({ pid: process.pid, oldApp: sw.bundle, newApp: sw.newApp, backup: `${sw.bundle}.old-${Date.now()}` }), { mode: 0o700 });
+      const child = spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' });
+      child.unref();
+      quitting = true;
+      app.quit();
+    } catch {
+      update.ready = null;
+      update.manual = sw.version;
+      rebuildMenus();
+      dialog.showMessageBox({ type: 'warning', message: t(lang(), 'updateError') });
+    }
+  }
+
+  const run = (cmd, args) =>
+    new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 4 * 1024 * 1024 }, (err, out) => (err ? reject(err) : resolve(String(out)))));
+  const writable = (p) => {
+    try {
+      fs.accessSync(p, fs.constants.W_OK);
+      fs.accessSync(path.dirname(p), fs.constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // macOS: feed → zip of this processor → sha512 → unpack → bundle id and version → ready
+  async function macUpdate(manual) {
+    const l = lang();
+    const ses = session.defaultSession;
+    const feed = parseLatestYml(await (await guardedFetch((u, o) => ses.fetch(u, o), FEED_URL)).text());
+    if (!feed.version || !isNewer(feed.version, app.getVersion())) {
+      if (manual) dialog.showMessageBox({ type: 'info', message: t(l, 'upToDate', { v: app.getVersion() }) });
+      return;
+    }
+    if (update.ready === feed.version) return manual && installUpdate();
+    const bundle = bundleRootOf(app.getPath('exe'));
+    const can = replaceable(bundle, { writable: bundle ? writable(bundle) : false });
+    const zip = pickZip(feed, process.arch, { rosetta: Boolean(app.runningUnderARM64Translation) });
+    if (!can.ok || !zip) {
+      // The old way: tell about the version and lead to the releases page (once per version unless asked)
+      if (!manual && update.manual === feed.version) return;
+      update.manual = feed.version;
+      update.reason = can.ok ? 'no-zip' : can.reason;
+      rebuildMenus();
+      if (manual) {
+        const r = await dialog.showMessageBox({ type: 'info', message: t(l, 'updateManual', { v: feed.version }), detail: t(l, can.ok ? 'updateError' : 'updateNoWrite'), buttons: [t(l, 'openInBrowser'), t(l, 'ok')], defaultId: 0, cancelId: 1 });
+        if (r.response === 0) openExternal(RELEASES_URL);
+      } else announce('updateManual', feed.version, () => openExternal(RELEASES_URL));
+      return;
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bothub-fire-update-'));
+    try {
+      const res = await guardedFetch((u, o) => ses.fetch(u, o), zip.url);
+      const file = path.join(dir, zip.file);
+      const hash = createHash('sha512');
+      const out = fs.createWriteStream(file);
+      let size = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > MAX_ZIP_BYTES) throw new Error('update: too big');
+        hash.update(value);
+        if (!out.write(value)) await new Promise((r) => out.once('drain', r));
+      }
+      await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+      if (!hashMatches(hash.digest('base64'), zip.sha512)) throw new Error('update: sha512 mismatch');
+      const unpack = path.join(dir, 'app');
+      fs.mkdirSync(unpack);
+      await run('/usr/bin/ditto', ['-x', '-k', file, unpack]);
+      fs.rmSync(file, { force: true });
+      const apps = fs.readdirSync(unpack).filter((n) => n.endsWith('.app'));
+      if (apps.length !== 1) throw new Error('update: no app in the zip');
+      const newApp = path.join(unpack, apps[0]);
+      const plist = path.join(newApp, 'Contents', 'Info.plist');
+      const xml = fs.readFileSync(plist).subarray(0, 6).toString() === 'bplist' ? await run('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', plist]) : fs.readFileSync(plist, 'utf8');
+      if (!unpackedOk(plistInfo(xml), { version: feed.version })) throw new Error('update: not our app or not the announced version');
+      updateReady(feed.version, { dir, bundle, newApp, version: feed.version });
+    } catch (e) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
+  function checkUpdates(manual = false) {
+    if (!app.isPackaged || SELFTEST || update.busy) return;
+    const l = lang();
+    if (update.ready && manual) return installUpdate();
+    update.busy = true;
+    const done = () => (update.busy = false);
+    if (isMac) {
+      macUpdate(manual)
+        .catch(() => manual && dialog.showMessageBox({ type: 'warning', message: t(l, 'updateError') }))
+        .finally(done);
+      return;
+    }
+    autoUpdater.autoDownload = true;
     autoUpdater
       .checkForUpdates()
       .then((r) => {
-        const v = r?.updateInfo?.version;
         if (manual && (!r || !r.isUpdateAvailable)) dialog.showMessageBox({ type: 'info', message: t(l, 'upToDate', { v: app.getVersion() }) });
-        if (isMac && r?.isUpdateAvailable && v && !updatePrompted) {
-          updatePrompted = true;
-          const n = new Notification({ title: 'BotHub FiRe', body: t(l, 'updateManual', { v }) });
-          n.on('click', () => openExternal(RELEASES_URL));
-          n.show();
-        }
+        if (manual && r?.isUpdateAvailable) dialog.showMessageBox({ type: 'info', message: t(l, 'updateDownloading', { v: r.updateInfo?.version || '' }) });
       })
-      .catch(() => manual && dialog.showMessageBox({ type: 'warning', message: t(l, 'updateError') }));
+      .catch(() => manual && dialog.showMessageBox({ type: 'warning', message: t(l, 'updateError') }))
+      .finally(done);
   }
-  autoUpdater.on('update-downloaded', (info) => {
-    const n = new Notification({ title: 'BotHub FiRe', body: t(lang(), 'updateReady', { v: info.version }) });
-    n.on('click', () => {
-      quitting = true;
-      autoUpdater.quitAndInstall();
-    });
-    n.show();
-  });
+  autoUpdater.on('update-downloaded', (info) => updateReady(info.version));
   autoUpdater.on('error', () => {});
 
   // ---------- start ----------
   app.on('second-instance', () => showWindow());
   app.on('activate', () => showWindow());
   app.on('before-quit', () => {
+    if (!quitting) ping(false);
     quitting = true;
     const w = mainWindow();
     if (w) saveBounds(w);
@@ -536,8 +807,7 @@ function start() {
       });
     });
 
-    if (isMac) Menu.setApplicationMenu(appMenu());
-    else Menu.setApplicationMenu(null);
+    Menu.setApplicationMenu(appMenu());
     try {
       const img = nativeImage.createFromPath(iconPath('icon-192.png')).resize({ width: isMac ? 18 : 24, height: isMac ? 18 : 24 });
       tray = new Tray(img);
@@ -549,12 +819,16 @@ function start() {
     }
 
     const hidden = !SELFTEST && autostart.startedHidden();
-    const win = createWindow(startUrl({ lang: lang(), host: host() }), { hidden });
-    if (SELFTEST) runSelftest(win);
-    else {
-      setTimeout(() => checkUpdates(false), 15000);
-      setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
-    }
+    appCookies().then(() => {
+      const win = createWindow(startUrl({ lang: lang(), host: host() }), { hidden });
+      if (SELFTEST) runSelftest(win);
+      else {
+        setTimeout(() => checkUpdates(false), 15000);
+        setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+        setTimeout(() => ping(true), 5000);
+        setInterval(() => ping(false), PING_EVERY_MS);
+      }
+    });
   });
 
   // FIRE_DESKTOP_SELFTEST=<file.json>: open the terminal, write what loaded
@@ -573,12 +847,12 @@ function start() {
       setTimeout(async () => {
         try {
           const page = await win.webContents.executeJavaScript(
-            `({ url: location.href, title: document.title, terminal: Boolean(document.getElementById('trading')), bridge: typeof window.fireDesktop, bridgeKeys: window.fireDesktop ? Object.keys(window.fireDesktop) : [], nodeRequire: typeof window.require, pwaMode: window.FirePwa?.mode?.() ?? null, ua: navigator.userAgent })`,
+            `({ url: location.href, title: document.title, terminal: Boolean(document.getElementById('trading')), appMode: document.documentElement.dataset.app || null, siteHeader: Boolean(document.querySelector('.site-head, .cb, h1')), externalScripts: [...document.scripts].map((s) => s.src).filter((u) => u && !u.startsWith(location.origin)), bridge: typeof window.fireDesktop, bridgeKeys: window.fireDesktop ? Object.keys(window.fireDesktop) : [], nodeRequire: typeof window.require, pwaMode: window.FirePwa?.mode?.() ?? null, ua: navigator.userAgent })`,
           );
           const img = await win.webContents.capturePage();
           fs.writeFileSync(out.replace(/\.json$/, '') + '.png', img.toPNG());
           clearTimeout(fail);
-          finish({ ok: page.terminal && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page });
+          finish({ ok: page.terminal && page.appMode === 'desktop' && !page.siteHeader && !page.externalScripts.length && page.bridge === 'object' && page.nodeRequire === 'undefined', ...page });
         } catch (err) {
           clearTimeout(fail);
           finish({ ok: false, error: String(err?.message || err) });

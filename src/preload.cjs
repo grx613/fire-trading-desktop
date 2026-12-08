@@ -1,6 +1,7 @@
 // Preload of the app windows (sandboxed, contextIsolation on). Gives the pages
-// of our site exactly two calls: show a system notification for a triggered
-// alert and report the unread count for the tray. Nothing else from Node or
+// of our site exactly three calls: show a system notification for a triggered
+// alert, report the unread count for the tray and hand over counts of actions
+// for the app's own usage statistics (numbers only). Nothing else from Node or
 // Electron reaches the page. On any other page (a sign-in provider) nothing is
 // exposed — the main process checks the sender address again on its side.
 const { contextBridge, ipcRenderer } = require('electron');
@@ -20,6 +21,12 @@ if (ours) {
     },
     unread(n) {
       ipcRenderer.send('fire:unread', Number.isFinite(n) ? Math.max(0, Math.min(9999, Math.floor(n))) : 0);
+    },
+    usage(o) {
+      if (!o || typeof o !== 'object') return;
+      const out = {};
+      for (const k of Object.keys(o).slice(0, 20)) if (/^[a-z]{1,20}$/.test(k) && Number.isInteger(o[k]) && o[k] > 0) out[k] = Math.min(500, o[k]);
+      ipcRenderer.send('fire:usage', out);
     },
   });
 }

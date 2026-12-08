@@ -17,12 +17,16 @@ import {
   isOurUrl,
   langFromLocale,
   langFromUrl,
+  appUrlFor,
+  loginUrl,
   sectionUrl,
   shortcutFor,
+  siteUrlFor,
   startUrl,
 } from '../src/nav-rules.js';
 import { KEYS, rowOf, t } from '../src/i18n.js';
-import { normSettings } from '../src/settings.js';
+import { normSettings, THEMES } from '../src/settings.js';
+import { createCounter, EVENTS, PAGE_EVENTS, headerValue, isInstallId, newInstallId, pingBody } from '../src/stats.js';
 import { linuxDesktopEntry } from '../src/autostart.js';
 
 const LOGIN = 'https://fire.bothub.chat/ru/login';
@@ -58,9 +62,35 @@ test('foreign https sites: system browser, both for links and new windows', () =
   assert.equal(canOpenExternal('https://example.com/'), true);
 });
 
-test('our pages in a new window open a new app window', () => {
+test('our pages in a new window: app pages — a new app window, site pages — the browser', () => {
   assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/trading?s=AAPL' }), 'window');
-  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.ru/ru' }), 'window');
+  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/app/desktop/trading?win=ab12' }), 'window');
+  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.ru/ru' }), 'external');
+  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/forum' }), 'external');
+});
+
+test('the app is not the site: only the terminal, sign-in and /api stay in the window', () => {
+  const A = 'https://fire.bothub.chat/en/app/desktop/trading';
+  // app pages and sign-in — as they are
+  for (const u of [A, `${A}?s=AAPL`, 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading', 'https://fire.bothub.chat/auth/yandex/callback?code=1', 'https://fire.bothub.chat/ru/me', 'https://fire.bothub.chat/api/export/x.csv', 'https://fire.bothub.chat/logout']) {
+    assert.equal(appUrlFor(u), new URL(u).href, u);
+    assert.deepEqual(decideNavigation({ from: A, to: u }), { action: 'allow', authFlow: false });
+  }
+  // the site terminal and a shared chart — the app terminal
+  assert.equal(appUrlFor('https://fire.bothub.ru/ru/trading?s=RU:SBER'), 'https://fire.bothub.ru/ru/app/desktop/trading?s=RU:SBER');
+  assert.equal(appUrlFor('https://fire.bothub.chat/fr/trading/s/Ab3_x'), 'https://fire.bothub.chat/fr/app/desktop/trading?shared=Ab3_x');
+  assert.deepEqual(decideNavigation({ from: A, to: 'https://fire.bothub.chat/es/trading' }), { action: 'rewrite', url: 'https://fire.bothub.chat/es/app/desktop/trading', authFlow: false });
+  // news, forum, markets, the home page — the system browser
+  for (const u of ['https://fire.bothub.chat/en', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.ru/ru/ticker/ru/SBER', 'https://fire.bothub.chat/en/trading/custom-indicators', 'https://fire.bothub.chat/en/app', 'https://fire.bothub.chat/en/app/android/trading']) {
+    assert.equal(appUrlFor(u), null, u);
+    assert.equal(decideNavigation({ from: A, to: u }).action, 'external', u);
+  }
+  // a server redirect to a site page (sign-in with no way back) — the terminal, not the browser
+  assert.deepEqual(decideNavigation({ from: 'https://fire.bothub.chat/auth/vk/callback', to: 'https://fire.bothub.chat/ru', redirect: true }), { action: 'rewrite', url: 'https://fire.bothub.chat/ru/app/desktop/trading', authFlow: false });
+  assert.equal(appUrlFor('http://fire.bothub.chat/en/app/desktop/trading'), null);
+  assert.equal(siteUrlFor(A), 'https://fire.bothub.chat/en/trading');
+  assert.equal(loginUrl(`${A}?s=AAPL`), 'https://fire.bothub.chat/en/login?next=%2Fen%2Fapp%2Fdesktop%2Ftrading%3Fs%3DAAPL');
+  assert.equal(loginUrl('https://oauth.yandex.ru/', { lang: 'ru', host: 'fire.bothub.ru' }), 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading');
 });
 
 test('sign-in pages of our site', () => {
@@ -148,9 +178,10 @@ test('language: system locale first, then the language of the site pages', () =>
 });
 
 test('start address: the terminal, language and host checked', () => {
-  assert.equal(startUrl({ lang: 'ru', host: 'fire.bothub.ru' }), 'https://fire.bothub.ru/ru/trading');
-  assert.equal(startUrl({ lang: 'de', host: 'evil.com' }), 'https://fire.bothub.chat/en/trading');
-  assert.equal(startUrl(), 'https://fire.bothub.chat/en/trading');
+  assert.equal(startUrl({ lang: 'ru', host: 'fire.bothub.ru' }), 'https://fire.bothub.ru/ru/app/desktop/trading');
+  assert.equal(startUrl({ lang: 'de', host: 'evil.com' }), 'https://fire.bothub.chat/en/app/desktop/trading');
+  assert.equal(startUrl(), 'https://fire.bothub.chat/en/app/desktop/trading');
+  assert.equal(sectionUrl('trading', 'https://fire.bothub.ru/es/login'), 'https://fire.bothub.ru/es/app/desktop/trading');
   assert.equal(sectionUrl('alerts', 'https://fire.bothub.ru/es/trading'), 'https://fire.bothub.ru/es/alerts');
   assert.equal(sectionUrl('news', 'https://fire.bothub.chat/fr/trading'), 'https://fire.bothub.chat/fr');
   assert.equal(sectionUrl('portfolio', 'https://oauth.yandex.ru/x', { lang: 'ru', host: 'fire.bothub.ru' }), 'https://fire.bothub.ru/ru/portfolio');
@@ -165,6 +196,8 @@ test('shortcuts: Ctrl on Windows/Linux, Cmd on macOS; terminal keys are left alo
   assert.equal(shortcutFor(k('F5'), 'win32'), 'reload');
   assert.equal(shortcutFor(k('F11'), 'linux'), 'fullscreen');
   assert.equal(shortcutFor(k('1', { control: true }), 'win32'), 'open-trading');
+  assert.equal(shortcutFor(k('t', { control: true }), 'win32'), 'new-tab');
+  assert.equal(shortcutFor(k('2', { control: true }), 'win32'), null);
   assert.equal(shortcutFor(k('=', { control: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('+', { control: true, shift: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('L', { control: true, shift: true }), 'linux'), 'copy-link');
@@ -204,7 +237,11 @@ test('one alert, several windows: one notification; a later repeat passes', () =
 
 test('settings are normalised: foreign host, bad language and bounds dropped', () => {
   const s = normSettings({ lang: 'de', host: 'evil.com', autostart: 'yes', bounds: { x: 0, y: 0, width: 10, height: 10 } });
-  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', autostart: false, bounds: null, trayHintShown: false });
+  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true });
+  assert.equal(normSettings({ theme: 'excel' }).theme, 'excel');
+  assert.equal(normSettings({ theme: 'x" onload=' }).theme, null);
+  assert.equal(normSettings({ stats: false }).stats, false);
+  assert.equal(normSettings({ installId: '../../etc' }).installId, null);
   assert.equal(normSettings({ host: 'fire.bothub.ru', lang: 'fr', autostart: true }).host, 'fire.bothub.ru');
 });
 
@@ -221,4 +258,25 @@ test('app strings exist in four languages; no competitor names', () => {
   }
   assert.equal(t('ru', 'version', { v: '1.2.3' }), 'Версия 1.2.3');
   assert.equal(t('de', 'quit'), 'Quit');
+});
+
+test('usage statistics: random install number, numbers only, known events, capped', () => {
+  const id = newInstallId();
+  assert.ok(isInstallId(id) && id !== newInstallId());
+  const c = createCounter();
+  c.addAll({ tab: 2, drawing: 3, launch: 99, symbol: 'AAPL', indicator: -1, evil: 5, layout: 1.5 });
+  assert.deepEqual(c.take(), { tab: 2, drawing: 3 }, 'the page may report only its own events, whole and positive');
+  assert.equal(c.size(), 0);
+  for (let i = 0; i < 2000; i++) c.add('window');
+  c.add('nope');
+  assert.deepEqual(c.take(), { window: 500 });
+  assert.ok(PAGE_EVENTS.every((e) => EVENTS.includes(e)));
+  const body = JSON.parse(pingBody({ id, os: 'win32', arch: 'x64', lang: 'ru', ev: { launch: 1 } }));
+  assert.deepEqual(Object.keys(body).sort(), ['arch', 'ev', 'i', 'lang', 'os']);
+  assert.equal(headerValue('0.1.1'), 'desktop/0.1.1');
+  assert.equal(headerValue('0.1.1-beta<x>'), 'desktop/0.1.1');
+});
+
+test('menu: a name for every theme of the site in four languages', () => {
+  for (const k of THEMES) for (const l of ['ru', 'en', 'es', 'fr']) assert.ok(rowOf(`theme:${k}`)?.[l], `${k}.${l}`);
 });
