@@ -6,10 +6,12 @@
 //      (the update feed electron-builder writes next to the files);
 //   2. picks the .zip of its own processor (arm64 or x64), downloads it — only
 //      from github.com/<this repository>/releases and the GitHub asset hosts it
-//      redirects to — and checks its sha512 from the feed;
+//      redirects to, every hop checked (guardedFetch over net.request — netFetch;
+//      session.fetch cannot stop at a redirect) — and checks its sha512 from the feed;
 //   3. unpacks it with `ditto -x -k` into a temporary folder and checks that the
 //      .app inside is ours (bundle id) and of the announced version;
-//   4. on «Restart and update» a small script, started after the app quits,
+//   4. on «Restart and update» (or on a plain quit, without starting it again —
+//      like the Windows and Linux builds) a small script, started after the app quits,
 //      swaps the current .app for the new one (the old one is kept until the new
 //      one is in place, and put back on failure) and starts it. The new one
 //      lands under its own name: «FiRe Trading.app» since 0.1.3, so an old
@@ -27,6 +29,7 @@
 // macOS); downloading, unpacking and the swap are in main.js / doUpdate below
 // with the system calls passed in.
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 
 export const OWNER = 'grx613';
 export const REPO = 'fire-trading-desktop';
@@ -215,15 +218,17 @@ const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 /**
  * The swap script (/bin/sh), run detached after the app quits: wait for the
  * process to end, move the old .app aside, move the new one in, start it;
- * anything fails — the old one goes back and starts again.
+ * anything fails — the old one goes back and starts again. relaunch: false —
+ * the update put in place on a plain quit (installOnQuit): nothing is started.
  */
 const pathOk = (p) => Boolean(p) && String(p).startsWith('/') && !String(p).includes('\n');
 
-export function swapScript({ pid, oldApp, newApp, backup, target = oldApp }) {
+export function swapScript({ pid, oldApp, newApp, backup, target = oldApp, relaunch = true }) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('pid');
   for (const p of [oldApp, newApp, backup, target]) if (!pathOk(p)) throw new Error('path');
   // target — the new app's place (its own name next to the old one, updateTarget);
   // taken by the time the script runs — the old place
+  const start = (p) => (relaunch ? `open ${p}; ` : '');
   return `#!/bin/sh
 # FiRe Trading update: swap the app after it quits
 i=0
@@ -234,11 +239,10 @@ done
 t=${q(target)}
 if [ "$t" != ${q(oldApp)} ] && [ -e "$t" ]; then t=${q(oldApp)}; fi
 rm -rf ${q(backup)}
-if ! mv ${q(oldApp)} ${q(backup)}; then open ${q(oldApp)}; exit 1; fi
-if ! mv ${q(newApp)} "$t"; then mv ${q(backup)} ${q(oldApp)}; open ${q(oldApp)}; exit 1; fi
+if ! mv ${q(oldApp)} ${q(backup)}; then ${start(q(oldApp))}exit 1; fi
+if ! mv ${q(newApp)} "$t"; then mv ${q(backup)} ${q(oldApp)}; ${start(q(oldApp))}exit 1; fi
 xattr -dr com.apple.quarantine "$t" 2>/dev/null
-open "$t"
-rm -rf ${q(backup)}
+${relaunch ? 'open "$t"\n' : ''}rm -rf ${q(backup)}
 exit 0
 `;
 }
@@ -267,9 +271,76 @@ exit 0
 `;
 }
 
+// Statuses whose Response may not carry a body
+const NULL_BODY = new Set([101, 103, 204, 205, 304]);
+export const RESPONSE_TIMEOUT_MS = 60_000;
+
+/**
+ * The fetch guardedFetch needs, on top of Electron's net.request (request —
+ * (options) => ClientRequest, net.request bound to the session). Electron's
+ * session.fetch / net.fetch do not do redirect: 'manual': they reject with
+ * «Redirect was cancelled» (Electron 45, checked live against GitHub on
+ * 09.12.2026), so 0.1.1–0.1.4 stopped at the first redirect of every release
+ * file and no Mac ever updated itself. Here a redirect is not followed: the
+ * request stops and the answer is the 3xx with its Location; guardedFetch
+ * checks the next hop and asks again. Other answers — a web Response with the
+ * body streamed. No answer within timeoutMs — an error (the check must not hang:
+ * update.busy would block every later check).
+ */
+export function netFetch(request, { timeoutMs = RESPONSE_TIMEOUT_MS } = {}) {
+  return (url, init = {}) =>
+    new Promise((resolve, reject) => {
+      let req;
+      let settled = false;
+      let timer = null;
+      const done = (fn, v) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(v);
+      };
+      try {
+        req = request({ url, method: init.method || 'GET', redirect: 'manual' });
+      } catch (e) {
+        return reject(e);
+      }
+      timer = setTimeout(() => {
+        done(reject, new Error('update: no answer'));
+        try {
+          req.abort();
+        } catch {}
+      }, timeoutMs);
+      req.on('redirect', (statusCode, _method, redirectUrl) => {
+        done(resolve, { status: statusCode, ok: false, url, headers: new Headers({ location: String(redirectUrl || '') }), body: null });
+        try {
+          req.abort();
+        } catch {}
+      });
+      req.on('response', (msg) => {
+        const headers = new Headers();
+        for (const [k, v] of Object.entries(msg.headers || {}))
+          for (const x of [].concat(v))
+            try {
+              headers.append(k, String(x));
+            } catch {}
+        const status = Number(msg.statusCode) || 0;
+        if (status < 200 || status > 599) {
+          msg.resume?.();
+          return done(reject, new Error(`update: HTTP ${status}`));
+        }
+        if (NULL_BODY.has(status)) msg.resume?.();
+        done(resolve, new Response(NULL_BODY.has(status) ? null : Readable.toWeb(msg), { status, headers }));
+      });
+      req.on('error', (e) => done(reject, e instanceof Error ? e : new Error(String(e))));
+      req.on('abort', () => done(reject, new Error('update: aborted')));
+      req.end();
+    });
+}
+
 /**
  * Fetch with the updater's address rules: redirects are followed by hand and
- * every hop is checked (isAllowedUpdateUrl). fetchFn — session.fetch.
+ * every hop is checked (isAllowedUpdateUrl). fetchFn — netFetch over
+ * net.request (not session.fetch: it cannot do redirect: 'manual').
  */
 export async function guardedFetch(fetchFn, url, init = {}) {
   let cur = url;
@@ -287,3 +358,8 @@ export async function guardedFetch(fetchFn, url, init = {}) {
   }
   throw new Error('update: too many redirects');
 }
+
+// Update checks: at start and then every UPDATE_CHECK_MS by the wall clock
+export const UPDATE_CHECK_MS = 6 * 3600 * 1000;
+/** Is the next automatic check due (checkedAt — the last one, 0 — none yet). */
+export const updateCheckDue = (checkedAt, now) => !checkedAt || now - checkedAt >= UPDATE_CHECK_MS || now < checkedAt;

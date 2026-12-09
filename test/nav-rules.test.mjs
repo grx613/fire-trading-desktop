@@ -244,7 +244,7 @@ test('one alert, several windows: one notification; a later repeat passes', () =
 
 test('settings are normalised: foreign host, bad language and bounds dropped', () => {
   const s = normSettings({ lang: 'de', host: 'evil.com', autostart: 'yes', bounds: { x: 0, y: 0, width: 10, height: 10 } });
-  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null });
+  assert.deepEqual(s, { lang: null, host: 'fire.bothub.chat', hostManual: false, hostFailedAt: 0, autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null, railNarrow: false });
   assert.equal(normSettings({ lastVersion: '0.1.2' }).lastVersion, '0.1.2');
   assert.equal(normSettings({ lastVersion: '../x' }).lastVersion, null);
   assert.equal(normSettings({ theme: 'excel' }).theme, 'excel');
@@ -299,13 +299,22 @@ test('sections of the app window: the address → section; alerts and the portfo
   assert.equal(sectionOf('https://fire.bothub.chat/ru/me'), 'me');
   assert.equal(sectionOf('https://fire.bothub.chat/ru/portfolio/abc'), 'me');
   assert.equal(sectionOf('https://fire.bothub.chat/ru/mexico'), null);
-  assert.equal(sectionOf('https://fire.bothub.chat/ru/news/1-x'), null, 'a story is a site page');
+  // since 0.1.5 a story and a blog post (with likes and comments) open in the news section
+  for (const u of ['https://fire.bothub.chat/ru/news/1-x', 'https://fire.bothub.chat/ru/news/58199', 'https://fire.bothub.ru/en/news/12-nvda/345', 'https://fire.bothub.chat/ru/blogs/77', 'https://fire.bothub.chat/es/blogs/team/fire-apps']) {
+    assert.equal(sectionOf(u), 'news', u);
+    assert.equal(appUrlFor(u), u, u);
+  }
+  for (const u of ['https://fire.bothub.chat/ru/news', 'https://fire.bothub.chat/ru/blogs', 'https://fire.bothub.chat/ru/blogs/team', 'https://fire.bothub.chat/ru/blogs/new', 'https://fire.bothub.chat/ru/news/x1', 'https://fire.bothub.chat/ru/blogs/upload']) {
+    assert.equal(sectionOf(u), null, u);
+    assert.notEqual(appUrlFor(u), u, u);
+  }
   assert.equal(sectionOf('https://evil.example/ru/alerts'), null);
   for (const u of ['https://fire.bothub.chat/ru/alerts', 'https://fire.bothub.chat/en/portfolio', 'https://fire.bothub.chat/ru/app/desktop/news']) {
     assert.equal(appUrlFor(u), u, u);
     assert.equal(decideNavigation({ from: TRADING, to: u }).action, 'allow', u);
   }
-  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/news/123-x' }).action, 'external');
+  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/news/123-x' }).action, 'allow');
+  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/forum' }).action, 'external');
 });
 
 test('sign-in through the system browser: what starts it', () => {

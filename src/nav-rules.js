@@ -68,14 +68,20 @@ const LOGIN_PATH = /^\/(?:(?:ru|en|es|fr)\/)?(?:login|register|me|auth)(?:\/|$)/
 // live only: the app pages (/<lang>/app/desktop/… — the terminal, the news feed,
 // favourites), the app sections that are site pages drawn bare for the app
 // (alerts, the account and the portfolio — the `fireapp` cookie), the sign-in
-// pages and /api/… (files the terminal saves). Every other page of the site
-// (a news story, forum, markets…) opens in the system browser.
+// pages and /api/… (files the terminal saves), and (since 0.1.5) the pages the
+// news feed of the app links to — a news story and a blog post with its
+// discussion, likes and comment form (READ_PAGES; the site draws them bare by
+// the same cookie). Every other page of the site (forum, markets…) opens in the
+// system browser.
 export const PLATFORM = 'desktop';
 export const APP_COOKIE = 'fireapp';
 const APP_PATH = /^\/(?:(?:ru|en|es|fr)\/)?app\/desktop(?:\/|$)/;
 // /logout with a language too: the «Log out» button of «Me» posts to /<lang>/logout
 const IN_APP = /^\/(?:api\/|(?:(?:ru|en|es|fr)\/)?logout$)/;
 const SECTION_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:alerts|portfolio)(?:\/|$)/;
+// A story (/news/<number>[-slug][/<message>]) and a blog post (/blogs/<number>,
+// /blogs/team/<slug>): read, vote and comment inside the app, in the news section
+const READ_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:news\/\d+(?:-[\w-]*)?(?:\/[\w-]*)?|blogs\/(?:\d+|team\/[\w-]+))\/?$/;
 // The site's terminal and a shared chart: the same thing in the app terminal
 const SITE_TRADING = /^\/(?:(ru|en|es|fr)\/)?trading\/?$/;
 const SITE_SHARED = /^\/(?:(ru|en|es|fr)\/)?trading\/s\/([A-Za-z0-9_-]{1,40})\/?$/;
@@ -90,7 +96,7 @@ export function appUrlFor(u) {
   if (!isOurUrl(u)) return null;
   const url = parse(u);
   const p = url.pathname;
-  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p) || SECTION_PAGES.test(p)) return url.href;
+  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p) || SECTION_PAGES.test(p) || READ_PAGES.test(p)) return url.href;
   let m = SITE_TRADING.exec(p);
   if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading${url.search}`;
   m = SITE_SHARED.exec(p);
@@ -245,6 +251,7 @@ export function sectionOf(u) {
   if (m) return m[1];
   if (/^\/alerts(?:\/|$)/.test(p)) return 'alerts';
   if (/^\/(?:me|portfolio)(?:\/|$)/.test(p)) return 'me';
+  if (READ_PAGES.test(p)) return 'news';
   return null;
 }
 
@@ -285,6 +292,7 @@ export const SHORTCUTS = [
   { action: 'open-favorites', key: '3', mod: true },
   { action: 'open-alerts', key: '4', mod: true },
   { action: 'open-me', key: '5', mod: true },
+  { action: 'toggle-rail', key: 'b', mod: true },
   { action: 'copy-link', key: 'l', mod: true, shift: true },
 ];
 

@@ -4,6 +4,13 @@
 // for the app's own usage statistics (numbers only). Nothing else from Node or
 // Electron reaches the page. On any other page (a sign-in provider) nothing is
 // exposed — the main process checks the sender address again on its side.
+//
+// The narrow section rail (README, «Узкая полоса разделов»): the rail is the
+// site's markup; the preload puts `fd-rail` (the toggle at its bottom is shown)
+// and `app-rail-narrow` (icons only) on <html> before the page draws, flips
+// them on a click of [data-app-rail-toggle] and on the main process's
+// `fire:rail`, and tells the main process the choice — it keeps it and passes
+// it to every other page. The page's own scripts get nothing new.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const OUR_HOSTS = ['fire.bothub.chat', 'fire.bothub.ru'];
@@ -29,4 +36,43 @@ if (ours) {
       ipcRenderer.send('fire:usage', out);
     },
   });
+}
+
+if (ours) {
+  let narrow = false;
+  try {
+    narrow = ipcRenderer.sendSync('fire:rail-get') === true;
+  } catch {}
+  const apply = () => {
+    const h = document.documentElement;
+    if (!h) return false;
+    h.classList.add('fd-rail');
+    h.classList.toggle('app-rail-narrow', narrow);
+    return true;
+  };
+  // At document start there is no <html> yet: put the classes on it as soon as
+  // the parser inserts it (a microtask — before any script and paint of the page)
+  if (!apply()) {
+    const mo = new MutationObserver(() => apply() && mo.disconnect());
+    mo.observe(document, { childList: true });
+  }
+  // After a flip the page's own overlays placed by the window size (the tour
+  // bubble, the toolbar fit) are placed again: the terminal got narrower or wider
+  const flip = (v) => {
+    if (narrow === v) return;
+    narrow = v;
+    if (apply() && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  };
+  ipcRenderer.on('fire:rail', (_e, v) => flip(v === true));
+  document.addEventListener(
+    'click',
+    (e) => {
+      const b = e.target && e.target.closest ? e.target.closest('[data-app-rail-toggle]') : null;
+      if (!b) return;
+      e.preventDefault();
+      flip(!narrow);
+      ipcRenderer.send('fire:rail', narrow);
+    },
+    true,
+  );
 }

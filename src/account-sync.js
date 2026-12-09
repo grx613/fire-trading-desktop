@@ -30,6 +30,62 @@ export function accountStateOf(cookies) {
   return OUR_HOSTS.map((h) => `${h}=${by.get(h) || ''}`).join('|');
 }
 
+/**
+ * One sign-in for both hosts. The app may switch between fire.bothub.chat and
+ * fire.bothub.ru (domains.js); a person signed in on one must not find
+ * themselves signed out on the other. The session cookie is a token signed by
+ * the server and not bound to a host (the mirror proxies the same site), so
+ * the app keeps the same value on both: a sign-in, a sign-out or another
+ * account on one host is copied to the other. Only bd_session, only between
+ * our two hosts; the value never goes to a log.
+ *
+ * cookies — session.cookies.get({ name: SESSION_COOKIE }); last — the value
+ * both hosts had after the previous sync (null — unknown: the app has just
+ * started); current — the host the app talks to.
+ *  • both the same — nothing;
+ *  • one host still has `last` — the other changed: copy the change;
+ *  • unknown or both changed — the current host wins; at start an empty one
+ *    gives way to a signed-in one (a sign-in made before 0.1.5 reaches the other).
+ * Answer: { copies: [{ host, cookie }] — cookie: the Electron cookie to set,
+ * null — remove it there }, value: what both hold after }.
+ * The Android app has the same rule (SessionMirror.kt).
+ */
+export function mirrorPlan(cookies, last, current) {
+  const by = new Map();
+  for (const c of Array.isArray(cookies) ? cookies : []) {
+    if (!isSessionCookie(c) || !c.value) continue;
+    by.set(String(c.domain).replace(/^\./, '').toLowerCase(), c);
+  }
+  const [a, b] = OUR_HOSTS;
+  const val = (h) => by.get(h)?.value || '';
+  let from;
+  if (val(a) === val(b)) return { copies: [], value: val(a) };
+  if (last != null && val(b) === last) from = a;
+  else if (last != null && val(a) === last) from = b;
+  else {
+    const cur = OUR_HOSTS.includes(current) ? current : a;
+    const other = cur === a ? b : a;
+    from = last == null && !val(cur) ? other : cur;
+  }
+  const src = by.get(from) || null;
+  const copies = OUR_HOSTS.filter((h) => h !== from).map((h) => ({
+    host: h,
+    cookie: src
+      ? {
+          url: `https://${h}/`,
+          name: SESSION_COOKIE,
+          value: src.value,
+          path: '/',
+          secure: true,
+          httpOnly: true,
+          sameSite: 'lax',
+          ...(Number.isFinite(src.expirationDate) ? { expirationDate: src.expirationDate } : {}),
+        }
+      : null,
+  }));
+  return { copies, value: val(from) };
+}
+
 /** Is any host of ours signed in in this state. */
 export const isSignedIn = (state) => /=[^|]/.test(String(state || ''));
 

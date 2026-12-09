@@ -65,12 +65,12 @@ test('main.js fixes the profile before anything reads it', () => {
 });
 
 test('strings of the app call it FiRe Trading', () => {
-  // Only «about» names the site brand, after the app's own name
-  for (const k of KEYS.filter((x) => x !== 'aboutText')) {
+  // Not even «about» (owner, 09.12.2026: no «BotHub FiRe» in the app names) — it names both site addresses
+  for (const k of KEYS) {
     for (const l of ['ru', 'en', 'es', 'fr']) assert.doesNotMatch(rowOf(k)[l], /BotHub FiRe/, `${k}.${l}`);
   }
   for (const k of ['tooltip', 'tooltipUnread', 'updateNoWrite', 'loginBackText']) assert.match(rowOf(k).en, /FiRe Trading/, k);
-  for (const l of ['ru', 'en', 'es', 'fr']) assert.match(rowOf('aboutText')[l], /^FiRe Trading \{v\}/, l);
+  for (const l of ['ru', 'en', 'es', 'fr']) assert.match(rowOf('aboutText')[l], /^FiRe Trading \{v\}[^]*fire\.bothub\.chat · fire\.bothub\.ru$/, l);
   assert.match(linuxDesktopEntry('/x/a.AppImage'), /^Name=FiRe Trading$/m);
 });
 

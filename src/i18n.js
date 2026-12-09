@@ -88,6 +88,7 @@ const STRINGS = {
   menuHelp: { ru: 'Помощь', en: 'Help', es: 'Ayuda', fr: 'Aide' },
   newTab: { ru: 'Новая вкладка графика', en: 'New chart tab', es: 'Nueva pestaña de gráfico', fr: 'Nouvel onglet de graphique' },
   closeWindow: { ru: 'Закрыть окно', en: 'Close window', es: 'Cerrar ventana', fr: 'Fermer la fenêtre' },
+  railNarrow: { ru: 'Узкая боковая панель', en: 'Narrow sidebar', es: 'Barra lateral estrecha', fr: 'Barre latérale étroite' },
   fullscreen: { ru: 'Во весь экран', en: 'Full screen', es: 'Pantalla completa', fr: 'Plein écran' },
   theme: { ru: 'Тема', en: 'Theme', es: 'Tema', fr: 'Thème' },
   zoom: { ru: 'Масштаб', en: 'Zoom', es: 'Zoom', fr: 'Zoom' },
@@ -101,10 +102,10 @@ const STRINGS = {
   sendStats: { ru: 'Отправлять анонимную статистику', en: 'Send anonymous usage statistics', es: 'Enviar estadísticas anónimas de uso', fr: 'Envoyer des statistiques d’utilisation anonymes' },
   about: { ru: 'О программе', en: 'About', es: 'Acerca de', fr: 'À propos' },
   aboutText: {
-    ru: 'FiRe Trading {v} — терминал для компьютера от BotHub FiRe.',
-    en: 'FiRe Trading {v} — the trading terminal for your computer by BotHub FiRe.',
-    es: 'FiRe Trading {v}: el terminal para tu ordenador de BotHub FiRe.',
-    fr: 'FiRe Trading {v} — le terminal pour ordinateur de BotHub FiRe.',
+    ru: 'FiRe Trading {v} — терминал для компьютера.\nfire.bothub.chat · fire.bothub.ru',
+    en: 'FiRe Trading {v} — the trading terminal for your computer.\nfire.bothub.chat · fire.bothub.ru',
+    es: 'FiRe Trading {v}: el terminal para tu ordenador.\nfire.bothub.chat · fire.bothub.ru',
+    fr: 'FiRe Trading {v} — le terminal pour ordinateur.\nfire.bothub.chat · fire.bothub.ru',
   },
   // Sections of the window (View menu; the rail on the left is the site's)
   secTrading: { ru: 'FiRe Trading', en: 'FiRe Trading', es: 'FiRe Trading', fr: 'FiRe Trading' },

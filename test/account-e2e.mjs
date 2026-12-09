@@ -16,7 +16,12 @@
 // front, the terminal signed in; B — the site's «Log out» on «Me»; C — sign-in
 // in the window, the page where it happened is not loaded twice; D — the
 // terminal's sign-in page → the terminal it was going to; E — menu «Sign out»;
-// F — menu «Sign in with the browser» with «Me» in front.
+// F — menu «Sign in with the browser» with «Me» in front; G — «Log out on other
+// devices» on «Me»; H — «Log out everywhere, here too»; I, J — the same «Log
+// out» and «everywhere» the way the site sends them in the app window (fetch
+// with redirect: 'manual', then «Me»: works in 0.1.2/0.1.3 too, where the window
+// rules sent the form to the system browser). Every logout: the system browser
+// is not opened.
 import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -36,6 +41,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 // ---------- fake site ----------
 const SESSION = 'k1abc.0.zz.sig';
+const SESSION2 = 'k1abc.1.zz.sig'; // the next generation: «Log out on other devices» keeps this device in
 const hits = [];
 const signed = (req) => /(?:^|;\s*)bd_session=k1abc/.test(req.headers.cookie || '');
 const page = (title, req) => `<!doctype html><html><head><title>${title}</title></head><body><h1 id="t">${title}</h1><p id="s">${signed(req) ? 'SIGNED' : 'GUEST'}</p></body></html>`;
@@ -48,6 +54,16 @@ const site = https.createServer({ key: fs.readFileSync(`${DIR}/key.pem`), cert: 
   if (p === '/api/app/me') return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ nick: signed(req) ? 'tester' : '' }));
   if (p.startsWith('/api/')) return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
   if (p === '/ru/logout' && req.method === 'POST') return res.writeHead(303, { Location: '/ru', 'Set-Cookie': 'bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' }).end();
+  if (p === '/ru/me/logout-all' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      const all = new URLSearchParams(body).get('mode') === 'all';
+      hits.push(`  mode=${all ? 'all' : 'others'}`);
+      res.writeHead(303, all ? { Location: '/ru', 'Set-Cookie': 'bd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' } : { Location: '/ru/me?ok=logout-all#me-sessions', 'Set-Cookie': `bd_session=${SESSION2}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600` }).end();
+    });
+    return;
+  }
   if (p === '/ru/login' && req.method === 'POST') return res.writeHead(303, { Location: u.searchParams.get('next') ? `/ru${u.searchParams.get('next')}` : '/ru', 'Set-Cookie': `bd_session=${SESSION}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=3600` }).end();
   if (p === '/ru/me') return signed(req) ? html('ME') : res.writeHead(302, { Location: '/ru/login?next=%2Fme' }).end();
   if (p === '/ru/login') return html('LOGIN');
@@ -72,6 +88,7 @@ const nextOpened = async (n) => {
   }
   throw new Error('browser was not opened');
 };
+const openedCount = () => (fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').trim().split('\n').filter(Boolean).length : 0);
 const CODE = 'C'.repeat(43);
 async function browserReturns(n) {
   const u = new URL(await nextOpened(n));
@@ -182,9 +199,11 @@ try {
   }
   // B. The site's «Log out» on «Me»: «Me» stays a section (sign-in page), the terminal — guest
   hits.length = 0;
+  let browserN = openedCount();
   await evalIn(await byTitle('ME'), 'const f = document.createElement("form"); f.method = "post"; f.action = "/ru/logout"; document.body.append(f); f.submit(); 1');
   s = await waitFor((s) => s.some((p) => p.title === 'TERMINAL' && p.who === 'GUEST') && s.some((p) => p.title === 'LOGIN'), 'logout').catch((e) => (check('B: the site’s «Log out» — terminal guest, «Me» → sign-in page', false, String(e)), null));
   if (s) check('B: the site’s «Log out» — terminal guest, «Me» → sign-in page', !s.some((p) => p.title === 'SITEHOME') && s.filter((p) => p.title === 'TERMINAL').length === 1, s);
+  check('B: «Log out» does not open the system browser', openedCount() === browserN && hits.some((h) => h.startsWith('POST /ru/logout ')), { opened: openedCount() - browserN, hits });
   hits.length = 0;
   // C. Sign-in in the window: the form on the sign-in page of «Me» (phrase)
   await evalIn(await byTitle('LOGIN'), 'const f = document.createElement("form"); f.method = "post"; f.action = "/ru/login?next=/me"; document.body.append(f); f.submit(); 1');
@@ -216,6 +235,46 @@ try {
   await browserReturns(3);
   s = await waitFor((s) => s.some((p) => p.title === 'ME' && p.who === 'SIGNED' && p.vis === 'visible'), 'menu login').catch((e) => (check('F: menu «Sign in with the browser» — «Me» in front, signed in', false, String(e)), null));
   if (s) check('F: menu «Sign in with the browser» — «Me» in front, signed in', s.some((p) => p.title === 'TERMINAL' && p.who === 'SIGNED' && p.vis !== 'visible'), s);
+  // The two buttons of «Log out on all devices» on «Me» (one form, the button's mode)
+  const postForm = (action, mode) => `const f = document.createElement("form"); f.method = "post"; f.action = ${JSON.stringify(action)}; ${mode ? `const b = document.createElement("button"); b.name = "mode"; b.value = ${JSON.stringify(mode)}; f.append(b); document.body.append(f); f.requestSubmit(b);` : 'document.body.append(f); f.submit();'} 1`;
+  // The way the site sends them in the app window (a request, then «Me»)
+  const postFetch = (action, mode, next) => `fetch(${JSON.stringify(action)}, { method: "POST", body: new URLSearchParams(${JSON.stringify(mode ? { mode } : {})}), credentials: "same-origin", redirect: "manual" }).then(() => { location.replace(${JSON.stringify(next)}); return 1; })`;
+  // G. «Log out on other devices»: «Me» stays, signed in (a new generation of the cookie), the browser is not opened
+  hits.length = 0;
+  browserN = openedCount();
+  await evalIn(await byTitle('ME'), postForm('/ru/me/logout-all', 'others'));
+  s = await waitFor((s) => s.some((p) => p.url.startsWith('/ru/me?ok=logout-all') && p.who === 'SIGNED' && p.vis === 'visible'), 'logout others').catch((e) => (check('G: «Log out on other devices» — «Me» stays, signed in', false, String(e)), null));
+  if (s) check('G: «Log out on other devices» — «Me» stays, signed in', s.some((p) => p.title === 'TERMINAL' && p.who === 'SIGNED'), s);
+  check('G: the server got mode=others; the browser is not opened', openedCount() === browserN && hits.includes('  mode=others'), { opened: openedCount() - browserN, hits });
+  // H. «Log out everywhere, here too»: terminal guest, «Me» → sign-in page (not the site's home, not a second terminal)
+  hits.length = 0;
+  browserN = openedCount();
+  await evalIn(await byTitle('ME'), postForm('/ru/me/logout-all', 'all'));
+  s = await waitFor((s) => s.some((p) => p.title === 'TERMINAL' && p.who === 'GUEST') && s.some((p) => p.title === 'LOGIN' && p.vis === 'visible'), 'logout all').catch((e) => (check('H: «Log out everywhere, here too» — terminal guest, «Me» → sign-in page', false, String(e)), null));
+  if (s) check('H: «Log out everywhere, here too» — terminal guest, «Me» → sign-in page', !s.some((p) => p.title === 'SITEHOME') && s.filter((p) => p.title === 'TERMINAL').length === 1, s);
+  check('H: the server got mode=all; the browser is not opened', openedCount() === browserN && hits.includes('  mode=all'), { opened: openedCount() - browserN, hits });
+  // I. «Log out» the app-window way (fetch, then «Me»)
+  browserN = openedCount();
+  log('menu signInBrowser:', await clickMenu('signInBrowser'));
+  await browserReturns(browserN + 1);
+  await waitFor((s) => s.some((p) => p.title === 'ME' && p.who === 'SIGNED' && p.vis === 'visible'), 'signed in for I');
+  hits.length = 0;
+  browserN = openedCount();
+  await evalIn(await byTitle('ME'), postFetch('/ru/logout', null, '/ru/me'));
+  s = await waitFor((s) => s.some((p) => p.title === 'TERMINAL' && p.who === 'GUEST') && s.some((p) => p.title === 'LOGIN' && p.vis === 'visible'), 'fetch logout').catch((e) => (check('I: «Log out» by fetch — terminal guest, «Me» → sign-in page', false, String(e)), null));
+  if (s) check('I: «Log out» by fetch — terminal guest, «Me» → sign-in page', !s.some((p) => p.title === 'SITEHOME') && s.filter((p) => p.title === 'TERMINAL').length === 1, s);
+  check('I: the server got the POST; the browser is not opened', openedCount() === browserN && hits.some((h) => h.startsWith('POST /ru/logout ')), { opened: openedCount() - browserN, hits });
+  // J. «Log out everywhere, here too» the app-window way
+  browserN = openedCount();
+  log('menu signInBrowser:', await clickMenu('signInBrowser'));
+  await browserReturns(browserN + 1);
+  await waitFor((s) => s.some((p) => p.title === 'ME' && p.who === 'SIGNED' && p.vis === 'visible'), 'signed in for J');
+  hits.length = 0;
+  browserN = openedCount();
+  await evalIn(await byTitle('ME'), postFetch('/ru/me/logout-all', 'all', '/ru/me'));
+  s = await waitFor((s) => s.some((p) => p.title === 'TERMINAL' && p.who === 'GUEST') && s.some((p) => p.title === 'LOGIN' && p.vis === 'visible'), 'fetch logout all').catch((e) => (check('J: «everywhere» by fetch — terminal guest, «Me» → sign-in page', false, String(e)), null));
+  if (s) check('J: «everywhere» by fetch — terminal guest, «Me» → sign-in page', !s.some((p) => p.title === 'SITEHOME'), s);
+  check('J: the server got mode=all; the browser is not opened', openedCount() === browserN && hits.includes('  mode=all'), { opened: openedCount() - browserN, hits });
 } catch (e) {
   check('run', false, String(e?.stack || e));
 } finally {

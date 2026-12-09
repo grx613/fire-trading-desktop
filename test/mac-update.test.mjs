@@ -4,6 +4,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+import fs from 'node:fs';
 import {
   BUNDLE_ID,
   FEED_URL,
@@ -13,6 +16,9 @@ import {
   isAllowedUpdateUrl,
   isNewer,
   LEGACY_BUNDLE,
+  netFetch,
+  UPDATE_CHECK_MS,
+  updateCheckDue,
   legacyRemovable,
   legacySibling,
   ownBundleName,
@@ -222,4 +228,98 @@ test('the feed of 0.1.3 (new file names) still gives the zip of this processor',
   const feed = parseLatestYml(`version: 0.1.3\nfiles:\n  - url: FiRe-Trading-0.1.3-mac-arm64.zip\n    sha512: ${H('a')}\n    size: 1\n  - url: FiRe-Trading-0.1.3-mac-x64.zip\n    sha512: ${H('x')}\n    size: 1\n`);
   assert.equal(pickZip(feed, 'arm64').url, 'https://github.com/grx613/fire-trading-desktop/releases/download/v0.1.3/FiRe-Trading-0.1.3-mac-arm64.zip');
   assert.equal(pickZip(feed, 'x64').file, 'FiRe-Trading-0.1.3-mac-x64.zip');
+});
+
+// The bug of 0.1.1–0.1.4: main.js gave guardedFetch session.fetch, and
+// Electron's session.fetch rejects redirect: 'manual' («Redirect was
+// cancelled», Electron 45, checked live against GitHub on 09.12.2026) — every
+// check stopped at the first redirect of GitHub, silently, and no Mac updated.
+// fakeNet behaves like net.request: 'redirect' first; nobody calls
+// followRedirect — the request is cancelled with an error.
+function fakeNet(routes, { calls = [] } = {}) {
+  return (opts) => {
+    const req = new EventEmitter();
+    calls.push(opts);
+    let aborted = false;
+    req.abort = () => {
+      aborted = true;
+      req.emit('abort');
+    };
+    req.followRedirect = () => assert.fail('the updater never follows a redirect by itself');
+    req.end = () =>
+      setImmediate(() => {
+        const r = routes(opts.url);
+        if (r === 'hang') return;
+        if (r.location) {
+          req.emit('redirect', r.status || 302, 'GET', r.location, {});
+          if (!aborted) req.emit('error', new Error('Redirect was cancelled'));
+          return;
+        }
+        const msg = Readable.from([Buffer.from(r.body || '')]);
+        msg.statusCode = r.status || 200;
+        msg.headers = { 'content-type': 'application/octet-stream', 'x-many': ['a', 'b'] };
+        req.emit('response', msg);
+      });
+    return req;
+  };
+}
+const GH = /^https:\/\/github\.com\/grx613\/fire-trading-desktop\/releases\//;
+const github = (u) => (GH.test(u) ? { location: `https://release-assets.githubusercontent.com/x?f=${encodeURIComponent(u.replace(/^.*\//, ''))}` } : /^https:\/\/release-assets\./.test(u) ? { body: `file ${decodeURIComponent(u.replace(/^.*f=/, ''))}` } : { location: 'https://evil.example/x' });
+
+test('netFetch: a redirect stops the request and comes back as 3xx, guardedFetch goes on through the allowed hop', async () => {
+  const calls = [];
+  const get = netFetch(fakeNet(github, { calls }));
+  const r = await guardedFetch(get, FEED_URL);
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), 'file latest-mac.yml');
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.redirect === 'manual' && c.method === 'GET'));
+  assert.equal(r.headers.get('x-many'), 'a, b');
+  // a body to stream (the zip): body.getReader() as main.js reads it
+  const z = await guardedFetch(get, 'https://github.com/grx613/fire-trading-desktop/releases/download/v0.1.4/FiRe-Trading-0.1.4-mac-arm64.zip');
+  const rd = z.body.getReader();
+  let text = '';
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    text += Buffer.from(value).toString();
+  }
+  assert.equal(text, 'file FiRe-Trading-0.1.4-mac-arm64.zip');
+});
+
+test('netFetch: a foreign hop, an error answer, no answer', async () => {
+  const evil = netFetch(fakeNet(() => ({ location: 'https://evil.example/a.zip' })));
+  await assert.rejects(guardedFetch(evil, FEED_URL), /not allowed/);
+  await assert.rejects(guardedFetch(netFetch(fakeNet(() => ({ status: 404 }))), FEED_URL), /HTTP 404/);
+  await assert.rejects(netFetch(fakeNet(() => 'hang'), { timeoutMs: 30 })(FEED_URL), /no answer/);
+});
+
+test('the bug of 0.1.3: a fetch that cannot stop at a redirect breaks every check; main.js uses netFetch', async () => {
+  // what session.fetch(u, { redirect: 'manual' }) does in Electron
+  const sessionFetch = async () => {
+    throw new Error('Redirect was cancelled');
+  };
+  await assert.rejects(guardedFetch(sessionFetch, FEED_URL), /Redirect was cancelled/);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(main, /guardedFetch\(\s*\([^)]*\)\s*=>\s*ses\.fetch/, 'the updater must not go through session.fetch');
+  assert.match(main, /netFetch\(\(o\) => net\.request\(/);
+});
+
+test('checks: at start, then every 6 h by the wall clock (sleep does not stop it)', () => {
+  const t0 = Date.UTC(2026, 11, 8, 21, 0);
+  assert.equal(updateCheckDue(0, t0), true);
+  assert.equal(updateCheckDue(t0, t0 + UPDATE_CHECK_MS - 1), false);
+  assert.equal(updateCheckDue(t0, t0 + UPDATE_CHECK_MS), true);
+  // a night with the lid closed: the timers stood still, the clock did not
+  assert.equal(updateCheckDue(t0, t0 + 10 * 3600 * 1000), true);
+  assert.equal(updateCheckDue(t0, t0 - 60_000), true, 'the clock went back — check');
+});
+
+test('install on a plain quit: the swap script does not start the app', () => {
+  const base = { pid: 7, oldApp: '/Applications/FiRe Trading.app', newApp: '/tmp/u/app/FiRe Trading.app', backup: '/Applications/FiRe Trading.app.old-1' };
+  assert.match(swapScript(base), /\nopen "\$t"/);
+  const s = swapScript({ ...base, relaunch: false });
+  assert.doesNotMatch(s, /\bopen\b/);
+  assert.match(s, /mv '\/tmp\/u\/app\/FiRe Trading\.app' "\$t"/);
+  assert.match(s, /then mv '\/Applications\/FiRe Trading\.app\.old-1' '\/Applications\/FiRe Trading\.app'; exit 1/, 'on failure the old one goes back');
 });

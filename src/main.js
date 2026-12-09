@@ -15,7 +15,7 @@
 // What may open in the window, what goes to the system browser and which
 // permissions a page gets is decided by the pure rules in nav-rules.js (tested
 // without Electron).
-import { app, BrowserWindow, Menu, Notification, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, Notification, Tray, WebContentsView, clipboard, dialog, ipcMain, nativeImage, net, powerMonitor, screen, session, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,11 +52,12 @@ import { t } from './i18n.js';
 import { createSettings, THEMES } from './settings.js';
 import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_MS, PING_PATH } from './stats.js';
 import { createAutostart } from './autostart.js';
-import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateTarget } from './mac-update.js';
+import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, netFetch, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateCheckDue, updateTarget } from './mac-update.js';
 import { APP_NAME, LEGACY_NAME, internalName, profileDir } from './profile.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
-import { SESSION_COOKIE, accountStateOf, freshSince, isSessionCookie, isSignedIn, pageAfterAccountChange } from './account-sync.js';
+import { SESSION_COOKIE, accountStateOf, freshSince, isSessionCookie, isSignedIn, mirrorPlan, pageAfterAccountChange } from './account-sync.js';
+import { ERROR_GAP_MS, FOCUS_GAP_MS, PROBE_MS, PROBE_PATH, createDomains, probeAnswerOk } from './domains.js';
 
 const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -179,7 +180,10 @@ function start() {
       });
       c.on('context-menu', (_e, p) => contextMenu(win, p, c));
       c.on('did-fail-load', (_e, code, _desc, failed, isMainFrame) => {
-        if (isMainFrame && code !== -3 && isOurUrl(failed)) showOffline(c, failed);
+        if (isMainFrame && code !== -3 && isOurUrl(failed)) {
+          showOffline(c, failed);
+          checkHost(ERROR_GAP_MS);
+        }
       });
       c.on('page-title-updated', (e) => {
         e.preventDefault();
@@ -411,6 +415,8 @@ function start() {
       if (!isMainFrame || code === -3 /* aborted: our own preventDefault or a new navigation */) return;
       if (!isOurUrl(failed)) return;
       showOffline(contents, failed);
+      // Maybe this host does not open here: the other one is tried (domains.js)
+      checkHost(ERROR_GAP_MS);
     });
     contents.on('page-title-updated', (e) => {
       e.preventDefault();
@@ -530,6 +536,8 @@ function start() {
       case 'copy-link':
         if (isOurUrl(cur)) clipboard.writeText(cur);
         return;
+      case 'toggle-rail':
+        return setRailNarrow(!settings.get('railNarrow'));
       default:
     }
   }
@@ -614,6 +622,7 @@ function start() {
         item('open-favorites', t(l, 'secFavorites')),
         item('open-alerts', t(l, 'secAlerts')),
         item('open-me', t(l, 'secMe')),
+        item('toggle-rail', t(l, 'railNarrow'), { type: 'checkbox', checked: settings.get('railNarrow') }),
         { type: 'separator' },
         item('fullscreen', t(l, 'fullscreen'), isMac ? { accelerator: 'Ctrl+Cmd+F', registerAccelerator: true } : {}),
         {
@@ -690,6 +699,19 @@ function start() {
     }
   };
 
+  // The narrow section rail (icons only): the rail is the site's markup in every
+  // page (terminal and section view); preload.cjs puts the class on <html> at
+  // page start from this setting and flips it on `fire:rail` — no reload, the
+  // terminal and the section page move with the rail by the site's CSS
+  function setRailNarrow(v) {
+    const narrow = v === true;
+    settings.set('railNarrow', narrow);
+    for (const w of windows) {
+      for (const c of [w.webContents, sections.get(w)?.view.webContents]) if (c && !c.isDestroyed() && isOurUrl(c.getURL())) c.send('fire:rail', narrow);
+    }
+    rebuildMenus();
+  }
+
   async function setTheme(k) {
     if (!THEMES.includes(k)) return;
     settings.set('theme', k);
@@ -706,6 +728,7 @@ function start() {
     usage.add('logout');
     const ses = session.defaultSession;
     await Promise.all(OUR_HOSTS.map((h) => ses.cookies.remove(`https://${h}/`, SESSION_COOKIE).catch(() => {})));
+    mirrored = '';
     await syncAccount({ force: true });
   }
 
@@ -737,9 +760,22 @@ function start() {
   }
   // force — the app itself signed in or out: draw again even when the cookie
   // names the same account (a sign-in after the old one stopped working)
+  // The session both hosts held after the last mirror (memory only); null — not yet
+  let mirrored = null;
+  async function mirrorSession() {
+    const ses = session.defaultSession;
+    const plan = mirrorPlan(await ses.cookies.get({ name: SESSION_COOKIE }), mirrored, host());
+    for (const c of plan.copies) {
+      if (c.cookie) await ses.cookies.set(c.cookie).catch(() => {});
+      else await ses.cookies.remove(`https://${c.host}/`, SESSION_COOKIE).catch(() => {});
+    }
+    mirrored = plan.value;
+  }
   function syncAccount({ force = false, changedAt = Date.now() } = {}) {
     accountChain = accountChain
       .then(async () => {
+        // One sign-in for both hosts: a change on one is copied to the other first
+        await mirrorSession().catch(() => {});
         const now = await readAccount();
         if (now == null) return;
         const was = account;
@@ -885,7 +921,9 @@ function start() {
     Menu.setApplicationMenu(appMenu());
   }
 
-  function switchHost(h) {
+  // manual — the person picked the host in the menu: it stays while it answers
+  function switchHost(h, { manual = true } = {}) {
+    settings.set('hostManual', manual);
     if (!OUR_HOSTS.includes(h) || h === host()) return;
     settings.set('host', h);
     for (const w of windows) {
@@ -896,6 +934,50 @@ function start() {
       if (sc && isOurUrl(sc.getURL())) sc.loadURL(sc.getURL().replace(/^https:\/\/[^/]+/, `https://${h}`)).catch(() => {});
     }
     rebuildMenus();
+    // The same sign-in on the new host (mirrorPlan): before the pages ask it
+    syncAccount();
+  }
+
+  // ---------- which host answers here (domains.js) ----------
+  // .chat first; when it does not answer, the mirror .ru — remembered, with
+  // .chat tried again once a day or when .ru fails. The switch reloads the
+  // windows on the new host, without a restart.
+  let domains = null; // created on first use: settings are read in whenReady
+  const domainsOf = () =>
+    (domains ||= createDomains({
+      store: {
+        host: () => settings.get('host'),
+        setHost: () => {}, // switchHost writes it (and reloads the windows)
+        failedAt: () => settings.get('hostFailedAt'),
+        setFailedAt: (t) => settings.set('hostFailedAt', t),
+        manual: () => settings.get('hostManual'),
+      },
+      probe: probeHost,
+    }));
+  async function probeHost(h) {
+    if (!OUR_HOSTS.includes(h)) return false;
+    try {
+      const res = await session.defaultSession.fetch(`https://${h}${PROBE_PATH}`, {
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROBE_MS),
+      });
+      // The body is read under the same deadline: a trickle is cut too
+      return probeAnswerOk(res.status, await res.text());
+    } catch {
+      return false;
+    }
+  }
+  function checkHost(gapMs = 0) {
+    if (SELFTEST || !settings) return;
+    const d = domainsOf();
+    if (gapMs && d.recent(gapMs)) return;
+    d.check()
+      .then((h) => {
+        if (h && h !== host()) switchHost(h, { manual: false });
+      })
+      .catch(() => {});
   }
 
   function setAutostart(on) {
@@ -939,6 +1021,14 @@ function start() {
   ipcMain.on('fire:usage', (e, o) => {
     if (fromOurPage(e)) usage.addAll(o);
   });
+  // The narrow rail: asked by the preload at each page start (a synchronous
+  // answer — a boolean of the app's own setting), told when its button is pressed
+  ipcMain.on('fire:rail-get', (e) => {
+    e.returnValue = settings.get('railNarrow') === true;
+  });
+  ipcMain.on('fire:rail', (e, v) => {
+    if (fromOurPage(e) && typeof v === 'boolean') setRailNarrow(v);
+  });
   ipcMain.on('fire:unread', (e, n) => {
     if (fromOurPage(e) && Number.isInteger(n) && n >= 0) setUnread(n);
   });
@@ -948,8 +1038,10 @@ function start() {
   // macOS without a Developer ID: our own download, check and swap (mac-update.js).
   // When the update is ready — a notification and «Restart and update to X» at
   // the top of the Help menu, the tray menu and (macOS) the app menu. Nothing
-  // restarts without the person pressing it.
-  const update = { ready: null, manual: null, busy: false, reason: null, swap: null, swapping: false };
+  // restarts without the person pressing it; a plain quit puts the downloaded
+  // update in place without starting the app (Windows and Linux — electron-updater's
+  // autoInstallOnAppQuit, macOS — installOnQuit), so the next start is the new version.
+  const update = { ready: null, manual: null, busy: false, reason: null, swap: null, swapping: false, checkedAt: 0, shutdown: false };
   function updateItems() {
     const l = lang();
     if (update.ready) return [{ label: t(l, 'updateTo', { v: update.ready }), click: () => installUpdate() }, { type: 'separator' }];
@@ -970,7 +1062,7 @@ function start() {
     rebuildMenus();
     announce('updateReady', v, () => installUpdate());
   }
-  function installUpdate() {
+  function installUpdate({ relaunch = true } = {}) {
     if (!update.ready) return;
     if (!isMac) {
       quitting = true;
@@ -980,13 +1072,14 @@ function start() {
     if (!sw) return;
     try {
       const script = path.join(sw.dir, 'swap.sh');
-      fs.writeFileSync(script, swapScript({ pid: process.pid, oldApp: sw.bundle, newApp: sw.newApp, target: sw.target || sw.bundle, backup: `${sw.bundle}.old-${Date.now()}` }), { mode: 0o700 });
+      fs.writeFileSync(script, swapScript({ pid: process.pid, oldApp: sw.bundle, newApp: sw.newApp, target: sw.target || sw.bundle, backup: `${sw.bundle}.old-${Date.now()}`, relaunch }), { mode: 0o700 });
       const child = spawn('/bin/sh', [script], { detached: true, stdio: 'ignore' });
       child.unref();
       update.swapping = true;
       quitting = true;
-      app.quit();
+      if (relaunch) app.quit();
     } catch {
+      if (!relaunch) return;
       update.ready = null;
       update.manual = sw.version;
       rebuildMenus();
@@ -1033,11 +1126,20 @@ function start() {
     if (legacyRemovable(plistInfo(await plistOf(old)), app.getVersion())) await shell.trashItem(old);
   }
 
-  // macOS: feed → zip of this processor → sha512 → unpack → bundle id and version → ready
+  // macOS, a plain quit with a downloaded update: put it in place, do not start
+  // the app (not on shutdown — the swap must not be cut in half)
+  function installOnQuit() {
+    if (isMac && app.isPackaged && !SELFTEST && update.ready && update.swap && !update.swapping && !update.shutdown) installUpdate({ relaunch: false });
+  }
+
+  // macOS: feed → zip of this processor → sha512 → unpack → bundle id and version → ready.
+  // Requests — net.request through netFetch: session.fetch cannot stop at a
+  // redirect, and that broke every check of 0.1.1–0.1.4 (mac-update.js, netFetch)
   async function macUpdate(manual) {
     const l = lang();
     const ses = session.defaultSession;
-    const feed = parseLatestYml(await (await guardedFetch((u, o) => ses.fetch(u, o), FEED_URL)).text());
+    const get = netFetch((o) => net.request({ ...o, session: ses, useSessionCookies: false }));
+    const feed = parseLatestYml(await (await guardedFetch(get, FEED_URL)).text());
     if (!feed.version || !isNewer(feed.version, app.getVersion())) {
       if (manual) dialog.showMessageBox({ type: 'info', message: t(l, 'upToDate', { v: app.getVersion() }) });
       return;
@@ -1060,7 +1162,7 @@ function start() {
     }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bothub-fire-update-'));
     try {
-      const res = await guardedFetch((u, o) => ses.fetch(u, o), zip.url);
+      const res = await guardedFetch(get, zip.url);
       const file = path.join(dir, zip.file);
       const hash = createHash('sha512');
       const out = fs.createWriteStream(file);
@@ -1099,6 +1201,7 @@ function start() {
     const l = lang();
     if (update.ready && manual) return installUpdate();
     update.busy = true;
+    update.checkedAt = Date.now();
     const done = () => (update.busy = false);
     if (isMac) {
       macUpdate(manual)
@@ -1133,7 +1236,10 @@ function start() {
     if (w) saveBounds(w);
     settings.flush();
   });
-  app.on('will-quit', () => renameAfterQuit());
+  app.on('will-quit', () => {
+    installOnQuit();
+    renameAfterQuit();
+  });
   app.on('window-all-closed', () => {
     // windows hide to the tray instead; real closing happens only on quit
     if (quitting || SELFTEST) app.quit();
@@ -1191,8 +1297,14 @@ function start() {
         });
         setTimeout(() => trashLegacyCopy().catch(() => {}), 20000);
         setTimeout(() => checkUpdates(false), 15000);
-        setInterval(() => checkUpdates(false), 6 * 3600 * 1000);
+        // Every 6 h by the wall clock: timers stand still while the Mac sleeps,
+        // so a plain 6 h interval never came on a laptop closed overnight
+        setInterval(() => updateCheckDue(update.checkedAt, Date.now()) && checkUpdates(false), 10 * 60 * 1000);
+        powerMonitor.on('resume', () => setTimeout(() => updateCheckDue(update.checkedAt, Date.now()) && checkUpdates(false), 30000));
+        if (isMac) powerMonitor.on('shutdown', () => (update.shutdown = true));
         setTimeout(() => ping(true), 5000);
+        checkHost();
+        app.on('browser-window-focus', () => checkHost(FOCUS_GAP_MS));
         setInterval(() => ping(false), PING_EVERY_MS);
       }
     });

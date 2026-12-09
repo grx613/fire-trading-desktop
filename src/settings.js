@@ -10,20 +10,28 @@ import { isInstallId } from './stats.js';
 // Themes of the site (the `theme` cookie of the site; lib/themes.js there)
 export const THEMES = ['aurora', 'aurora-light', 'portfolio', 'space', 'beach', 'forest', 'city', 'bunker', 'excel'];
 
+// railNarrow — the section rail on the left is narrow (icons only; View →
+// Narrow sidebar, the button at its bottom). The pages draw it; preload.cjs
+// puts the class on them.
 // lastVersion — the version that last ran (0.1.1 did not write it): the app
 // knows it has just been updated (main.js, «one sign-in after the keychain change»)
-const DEFAULTS = { lang: null, host: OUR_HOSTS[0], autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null };
+// host — the site address the app talks to (domains.js): hostManual — picked in
+// the menu, hostFailedAt — when .chat last did not answer the probe
+const DEFAULTS = { lang: null, host: OUR_HOSTS[0], hostManual: false, hostFailedAt: 0, autostart: false, bounds: null, trayHintShown: false, theme: null, installId: null, stats: true, lastVersion: null, railNarrow: false };
 
 export function normSettings(raw) {
   const s = { ...DEFAULTS };
   if (!raw || typeof raw !== 'object') return s;
   if (LANGS.includes(raw.lang)) s.lang = raw.lang;
   if (OUR_HOSTS.includes(raw.host)) s.host = raw.host;
+  s.hostManual = raw.hostManual === true;
+  if (Number.isFinite(raw.hostFailedAt) && raw.hostFailedAt > 0) s.hostFailedAt = Math.floor(raw.hostFailedAt);
   s.autostart = raw.autostart === true;
   s.trayHintShown = raw.trayHintShown === true;
   if (THEMES.includes(raw.theme)) s.theme = raw.theme;
   if (isInstallId(raw.installId)) s.installId = raw.installId;
   s.stats = raw.stats !== false;
+  s.railNarrow = raw.railNarrow === true;
   if (typeof raw.lastVersion === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(raw.lastVersion)) s.lastVersion = raw.lastVersion;
   const b = raw.bounds;
   if (b && [b.x, b.y, b.width, b.height].every((v) => Number.isFinite(v)) && b.width >= 400 && b.height >= 300 && b.width <= 20000 && b.height <= 20000) {
