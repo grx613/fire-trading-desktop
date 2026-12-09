@@ -37,7 +37,10 @@ test('where a sign-in page was taking the person: only an app address of the sam
   assert.equal(nextOf(`${C}/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading%3Fs%3DSBER`), `${C}/ru/app/desktop/trading?s=SBER`);
   assert.equal(nextOf(`${C}/es/login?next=%2Falerts`), `${C}/es/alerts`);
   assert.equal(nextOf(`${C}/en/login?next=%2Ftrading`), `${C}/en/app/desktop/trading`, 'the site terminal → the app terminal');
-  assert.equal(nextOf(`${C}/ru/login?next=%2Fforum`), null, 'a site page — not inside the app');
+  // since 0.1.6 every page of the site stays in the app (navigation never leaves it)
+  assert.equal(nextOf(`${C}/ru/login?next=%2Fforum`), `${C}/ru/forum`, 'a site page — inside the app too');
+  assert.deepEqual(pageAfterAccountChange(`${C}/ru/login?next=%2Fforum`, { signedIn: true, role: 'section' }), { load: `${C}/ru/forum` });
+  assert.equal(nextOf(`${C}/ru/login?next=%2F`), `${C}/ru/app/desktop/news`, 'the site feed → the app feed');
   assert.equal(nextOf(`${C}/ru/login?next=https%3A%2F%2Fevil.example%2F`), null);
   assert.equal(nextOf(`${C}/ru/login?next=%2F%2Fevil.example%2F`), null);
   assert.equal(nextOf(`${C}/ru/login?next=%2Flogin%2Fapp%2Fabc`), null, 'never a sign-in page again');

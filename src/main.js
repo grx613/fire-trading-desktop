@@ -58,6 +58,7 @@ import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
 import { SESSION_COOKIE, accountStateOf, freshSince, isSessionCookie, isSignedIn, mirrorPlan, pageAfterAccountChange } from './account-sync.js';
 import { ERROR_GAP_MS, FOCUS_GAP_MS, PROBE_MS, PROBE_PATH, createDomains, probeAnswerOk } from './domains.js';
+import { hostVariants, pickRoute, pickUrl, servePick } from './host-pick.js';
 
 const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -141,8 +142,24 @@ function start() {
   const openExternal = (url) => {
     if (!canOpenExternal(url)) return;
     usage.add('external');
+    if (isOurUrl(url)) return openOurs(url);
     shell.openExternal(url).catch(() => {});
   };
+  // Our site in the browser: through the loopback page that probes both hosts
+  // from the browser itself (host-pick.js) — the browser may not open the host
+  // the app uses (a VPN of the browser only). The app checks its own host too.
+  const LOOPBACK_PICK = /^http:\/\/127\.0\.0\.1:\d{1,5}\/fire-open\?k=[A-Za-z0-9_-]+$/;
+  const openLoopback = (url) => LOOPBACK_PICK.test(url) && shell.openExternal(url).catch(() => {});
+  async function openOurs(url) {
+    checkHost();
+    const urls = hostVariants(url, host());
+    try {
+      const p = await servePick({ urls, lang: lang() });
+      openLoopback(p.url);
+    } catch {
+      shell.openExternal(urls[0]).catch(() => {});
+    }
+  }
 
   // ---------- sections: the terminal stays, the others open in a view over it ----------
   // win → { view, on }; webContents.id of a section view → its window
@@ -205,7 +222,7 @@ function start() {
     }
     const c = s.view.webContents;
     if (c.getURL() !== url) c.loadURL(url).catch(() => {});
-    else if (sectionOf(url) === 'favorites' || sectionOf(url) === 'alerts') c.reload();
+    else if (['favorites', 'alerts', 'portfolio'].includes(sectionOf(url))) c.reload();
     revealSection(win);
     usage.add('section');
   }
@@ -328,7 +345,11 @@ function start() {
     contents.setWindowOpenHandler(({ url }) => {
       const d = decideWindowOpen({ opener: contents.getURL(), to: url, authFlow: inAuth(contents.id) });
       if (d === 'window') {
-        createWindow(appUrlFor(url));
+        // A page of the site over the terminal of this window; a terminal — a new app window
+        const sec = sectionOf(url);
+        const owner = ownerOf(contents);
+        if (sec && sec !== 'trading' && owner) showSection(owner, appUrlFor(url));
+        else createWindow(appUrlFor(url));
         return { action: 'deny' };
       }
       if (d === 'auth-popup') {
@@ -443,7 +464,12 @@ function start() {
     win.on('enter-full-screen', () => usage.add('fullscreen'));
 
     if (CHECK) contents.setAudioMuted(true);
-    contents.loadURL(appUrlFor(url) || startUrl({ lang: lang(), host: host() })).catch(() => {});
+    // A page of the site (a story, a symbol…) opens over the terminal of the new window
+    const sec = sectionOf(url);
+    if (sec && sec !== 'trading') {
+      contents.loadURL(startUrl({ lang: langFromUrl(url) || lang(), host: host() })).catch(() => {});
+      showSection(win, appUrlFor(url));
+    } else contents.loadURL(appUrlFor(url) || startUrl({ lang: lang(), host: host() })).catch(() => {});
     return win;
   }
 
@@ -478,7 +504,7 @@ function start() {
     const c = activeContents(win);
     const cur = c?.getURL() || '';
     const fallback = { lang: lang(), host: host() };
-    const sec = /^open-(news|favorites|alerts|me)$/.exec(action);
+    const sec = /^open-(news|favorites|alerts|portfolio|me)$/.exec(action);
     if (sec) return win && showSection(win, sectionUrl(sec[1], cur, fallback));
     switch (action) {
       case 'new-window':
@@ -516,11 +542,12 @@ function start() {
         return win?.webContents.executeJavaScript('window.__trading?.tour?.()', true).catch(() => {});
       case 'open-site':
         return openExternal(siteUrlFor(cur, fallback));
+      // Pages of the site: in the app, over the terminal (navigation never leaves the app)
       case 'help-scripts':
       case 'feedback':
-        return openExternal(sectionUrl(action === 'feedback' ? 'feedback' : 'help', cur, fallback));
+        return win && showSection(win, sectionUrl(action === 'feedback' ? 'feedback' : 'help', cur, fallback));
       case 'privacy':
-        return openExternal(sectionUrl('privacy', cur, fallback));
+        return win && showSection(win, sectionUrl('privacy', cur, fallback));
       case 'login':
         usage.add('login');
         return browserLogin(loginOrigin(win, null));
@@ -621,6 +648,7 @@ function start() {
         item('open-news', t(l, 'secNews')),
         item('open-favorites', t(l, 'secFavorites')),
         item('open-alerts', t(l, 'secAlerts')),
+        item('open-portfolio', t(l, 'secPortfolio')),
         item('open-me', t(l, 'secMe')),
         item('toggle-rail', t(l, 'railNarrow'), { type: 'checkbox', checked: settings.get('railNarrow') }),
         { type: 'separator' },
@@ -809,13 +837,27 @@ function start() {
     const l = lang();
     return `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><title>${APP_NAME}</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}</style></head><body><div><h1>${esc2(t(l, ok ? 'loginDone' : 'loginFailed'))}</h1><p>${esc2(t(l, ok ? 'loginBackText' : 'loginRetryText'))}</p></div></body></html>`;
   };
-  async function redeemCode(h, p, code) {
+  // The code is traded where the app reaches the site now: both hosts are one
+  // server, a code given on .chat is good on .ru and back (one session for both,
+  // account-sync.js). The other host — only when the request did not get through
+  // at all: an answer of the site (even a refusal) burns the code.
+  async function redeemCode(p, code) {
     const ses = session.defaultSession;
-    const res = await ses.fetch(`https://${h}${LOGIN_PATH_API}`, {
-      method: 'POST',
-      headers: { [HEADER]: headerValue(app.getVersion()), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, verifier: p.verifier, state: p.state }),
-    });
+    const send = (h) =>
+      ses.fetch(`https://${h}${LOGIN_PATH_API}`, {
+        method: 'POST',
+        headers: { [HEADER]: headerValue(app.getVersion()), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, verifier: p.verifier, state: p.state }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    let h = OUR_HOSTS.includes(host()) ? host() : OUR_HOSTS[0];
+    let res;
+    try {
+      res = await send(h);
+    } catch {
+      h = OUR_HOSTS.find((x) => x !== h);
+      res = await send(h);
+    }
     const cookie = res.ok ? sessionCookieOf(await res.json(), h) : null;
     if (!cookie) return null;
     await ses.cookies.set(cookie);
@@ -844,15 +886,22 @@ function start() {
     usage.add('login');
     loginFlow?.close();
     loginFlow = null;
-    const h = host();
+    // A fresh look at the hosts (the network may have changed since the last
+    // check: a VPN switched on); the browser checks for itself (host-pick.js)
+    checkHost();
     const p = newPkce();
+    const pickKey = newPkce().state;
     let nick = '';
+    let port = 0;
     try {
       loginFlow = await listenForCode({
         state: p.state,
         page: loginPage,
+        // The sign-in page on both hosts, the app's host first: the browser takes the one that opens
+        pick: pickRoute({ key: pickKey, make: () => ({ urls: hostVariants(browserLoginUrl({ host: host(), lang: lang(), state: p.state, challenge: p.challenge, port }), host()), lang: lang() }) }),
         onCode: async (code) => {
-          const ok = Boolean(await redeemCode(h, p, code).catch(() => null));
+          const cookie = await redeemCode(p, code).catch(() => null);
+          const ok = Boolean(cookie);
           if (ok) {
             loginFlow = null;
             await syncAccount({ force: true });
@@ -860,7 +909,7 @@ function start() {
             if (isMac) app.focus({ steal: true });
             else win?.focus();
             try {
-              const me = await (await session.defaultSession.fetch(`https://${h}/api/app/me`, { credentials: 'include' })).json();
+              const me = await (await session.defaultSession.fetch(`${cookie.url}api/app/me`, { credentials: 'include' })).json();
               nick = String(me?.nick || '');
             } catch {}
             if (Notification.isSupported()) new Notification({ title: APP_NAME, body: nick ? t(lang(), 'loginAs', { nick }) : t(lang(), 'loginDone'), icon: iconPath('icon-192.png') }).show();
@@ -873,7 +922,8 @@ function start() {
     } finally {
       loginStarting = false;
     }
-    openExternal(browserLoginUrl({ host: h, lang: lang(), state: p.state, challenge: p.challenge, port: loginFlow.port }));
+    port = loginFlow.port;
+    openLoopback(pickUrl(port, pickKey));
     if (Notification.isSupported()) new Notification({ title: APP_NAME, body: t(lang(), 'loginWaiting'), icon: iconPath('icon-192.png') }).show();
   }
 

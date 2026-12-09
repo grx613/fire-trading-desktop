@@ -112,7 +112,8 @@ const STRINGS = {
   secNews: { ru: 'Новости', en: 'News', es: 'Noticias', fr: 'Actualités' },
   secFavorites: { ru: 'Избранное', en: 'Favorites', es: 'Favoritos', fr: 'Favoris' },
   secAlerts: { ru: 'Оповещения', en: 'Alerts', es: 'Alertas', fr: 'Alertes' },
-  secMe: { ru: 'Я: кабинет и портфель', en: 'Me: account and portfolio', es: 'Yo: cuenta y cartera', fr: 'Moi : compte et portefeuille' },
+  secPortfolio: { ru: 'Портфель', en: 'Portfolio', es: 'Cartera', fr: 'Portefeuille' },
+  secMe: { ru: 'Я: кабинет', en: 'Me: account', es: 'Yo: cuenta', fr: 'Moi : compte' },
   // Sign-in through the system browser (browser-login.js)
   signInBrowser: { ru: 'Войти через браузер…', en: 'Sign in with the browser…', es: 'Entrar con el navegador…', fr: 'Se connecter via le navigateur…' },
   loginDone: { ru: 'Вход выполнен', en: 'Signed in', es: 'Sesión iniciada', fr: 'Connecté' },
@@ -134,6 +135,15 @@ const STRINGS = {
     en: 'Continue signing in in the browser that just opened. The app will be signed in by itself.',
     es: 'Continúa el acceso en el navegador que se acaba de abrir. La aplicación iniciará sesión sola.',
     fr: 'Poursuivez la connexion dans le navigateur qui vient de s’ouvrir. L’application sera connectée d’elle-même.',
+  },
+  // The loopback page that picks the host the browser can open (host-pick.js)
+  pickChecking: { ru: 'Открываем FiRe…', en: 'Opening FiRe…', es: 'Abriendo FiRe…', fr: 'Ouverture de FiRe…' },
+  pickNone: { ru: 'Сайт FiRe не открывается', en: 'The FiRe site does not open', es: 'El sitio de FiRe no se abre', fr: 'Le site FiRe ne s’ouvre pas' },
+  pickNoneText: {
+    ru: 'Из этого браузера не отвечает ни один адрес сайта. Проверьте интернет или VPN и попробуйте ссылку ниже.',
+    en: 'Neither address of the site answers from this browser. Check the connection or the VPN and try a link below.',
+    es: 'Ninguna dirección del sitio responde desde este navegador. Revisa la conexión o la VPN y prueba un enlace de abajo.',
+    fr: 'Aucune adresse du site ne répond depuis ce navigateur. Vérifiez la connexion ou le VPN et essayez un lien ci-dessous.',
   },
   loginAs: { ru: 'Вы вошли как {nick}', en: 'Signed in as {nick}', es: 'Sesión iniciada como {nick}', fr: 'Connecté en tant que {nick}' },
   // After 0.1.1 → 0.1.2 on macOS: the keychain is not used any more, the old session cookie cannot be read

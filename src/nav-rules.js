@@ -64,44 +64,47 @@ export function classifyUrl(u) {
 // a language prefix.
 const LOGIN_PATH = /^\/(?:(?:ru|en|es|fr)\/)?(?:login|register|me|auth)(?:\/|$)/;
 
-// The app is a product of its own, not a copy of the site. Inside its window
-// live only: the app pages (/<lang>/app/desktop/… — the terminal, the news feed,
-// favourites), the app sections that are site pages drawn bare for the app
-// (alerts, the account and the portfolio — the `fireapp` cookie), the sign-in
-// pages and /api/… (files the terminal saves), and (since 0.1.5) the pages the
-// news feed of the app links to — a news story and a blog post with its
-// discussion, likes and comment form (READ_PAGES; the site draws them bare by
-// the same cookie). Every other page of the site (forum, markets…) opens in the
-// system browser.
+// The app is a product of its own, and navigation never leaves it (since 0.1.6,
+// the owner 09.12.2026: «it must not take the user to the site»; site README,
+// «Режим приложения» → «Навигация не выходит из приложения»). Every page of our
+// site stays in the app window: the site draws each of them bare for the app
+// (the `fireapp` cookie), with the rail of sections. The pages that have an app
+// view of their own are rewritten to it: the site's news feed (/<lang>,
+// /<lang>?cat=…) → the app news feed with the same query, the site's terminal and
+// a shared chart → the app terminal, the app pages of another platform → ours.
+// Only foreign sites go to the system browser; «Open the site in the browser»
+// of the menu is the one deliberate way out.
 export const PLATFORM = 'desktop';
 export const APP_COOKIE = 'fireapp';
 const APP_PATH = /^\/(?:(?:ru|en|es|fr)\/)?app\/desktop(?:\/|$)/;
+const OTHER_APP = /^\/(?:(ru|en|es|fr)\/)?app\/(?:android|ios)(\/.*)?$/;
 // /logout with a language too: the «Log out» button of «Me» posts to /<lang>/logout
 const IN_APP = /^\/(?:api\/|(?:(?:ru|en|es|fr)\/)?logout$)/;
-const SECTION_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:alerts|portfolio)(?:\/|$)/;
-// A story (/news/<number>[-slug][/<message>]) and a blog post (/blogs/<number>,
-// /blogs/team/<slug>): read, vote and comment inside the app, in the news section
-const READ_PAGES = /^\/(?:(?:ru|en|es|fr)\/)?(?:news\/\d+(?:-[\w-]*)?(?:\/[\w-]*)?|blogs\/(?:\d+|team\/[\w-]+))\/?$/;
-// The site's terminal and a shared chart: the same thing in the app terminal
+// The site's news feed (the home page), the terminal and a shared chart: their app views
+const SITE_FEED = /^\/(?:(ru|en|es|fr)\/?)?$/;
 const SITE_TRADING = /^\/(?:(ru|en|es|fr)\/)?trading\/?$/;
 const SITE_SHARED = /^\/(?:(ru|en|es|fr)\/)?trading\/s\/([A-Za-z0-9_-]{1,40})\/?$/;
 
 /**
- * The address an address of our site has inside the app window: the same
- * address (an app page), the app terminal for the site's terminal and a shared
- * chart (/trading?s=… keeps its query, /trading/s/<id> → ?shared=<id>), or null —
- * a page of the site, it goes to the system browser.
+ * The address an address of our site has inside the app window: the app view
+ * of the site's news feed, terminal and shared chart (/<lang>?cat=x →
+ * /<lang>/app/desktop/news?cat=x, /trading?s=… keeps its query,
+ * /trading/s/<id> → ?shared=<id>), or the same address — any other page of our
+ * site. null — not our site (http, a foreign host).
  */
 export function appUrlFor(u) {
   if (!isOurUrl(u)) return null;
   const url = parse(u);
   const p = url.pathname;
-  if (APP_PATH.test(p) || LOGIN_PATH.test(p) || IN_APP.test(p) || SECTION_PAGES.test(p) || READ_PAGES.test(p)) return url.href;
-  let m = SITE_TRADING.exec(p);
+  let m = SITE_FEED.exec(p);
+  if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/news${url.search}`;
+  m = SITE_TRADING.exec(p);
   if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading${url.search}`;
   m = SITE_SHARED.exec(p);
   if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}/trading?shared=${m[2]}`;
-  return null;
+  m = OTHER_APP.exec(p);
+  if (m) return `${url.origin}/${m[1] || 'en'}/app/${PLATFORM}${m[2] || ''}${url.search}`;
+  return url.href;
 }
 
 /** The site page of an app address, for «Open the site in the browser». */
@@ -125,18 +128,18 @@ export function isLoginPage(u) {
  * redirect — a server redirect (not a click).
  * Answer: { action: 'allow' | 'rewrite' | 'external' | 'google' | 'block', authFlow, url? }.
  * 'rewrite' — load `url` (the app address of that page) instead;
- * 'external' — open `to` in the system browser and keep the window where it is.
+ * 'external' — open `to` (a foreign site) in the system browser and keep the window where it is.
  */
 export function decideNavigation({ from, to, authFlow = false, redirect = false }) {
   const kind = classifyUrl(to);
   if (kind === 'ours') {
+    // A server redirect of a sign-in (or a sign-out from «Me») to the site's
+    // home page, with no way back: the terminal, as the app starts
+    if (redirect && SITE_FEED.test(parse(to).pathname) && (authFlow || isLoginPage(from))) return { action: 'rewrite', url: startUrl({ lang: langFromUrl(to) || 'en', host: parse(to).hostname }), authFlow: false };
+    // Our site never leaves the app window: the page itself or its app view
     const inApp = appUrlFor(to);
     if (inApp === parse(to).href) return { action: 'allow', authFlow: false };
-    if (inApp) return { action: 'rewrite', url: inApp, authFlow: false };
-    // A server redirect to a site page (sign-in finished with no way back):
-    // the window goes to the terminal rather than stay on a half-done step
-    if (redirect) return { action: 'rewrite', url: startUrl({ lang: langFromUrl(to) || 'en', host: parse(to).hostname }), authFlow: false };
-    return { action: 'external', authFlow: false };
+    return { action: 'rewrite', url: inApp, authFlow: false };
   }
   if (kind === 'auth') {
     if (authFlow) return { action: 'allow', authFlow: true };
@@ -150,13 +153,13 @@ export function decideNavigation({ from, to, authFlow = false, redirect = false 
 
 /**
  * window.open / target=_blank from a page.
- * Answer: 'window' (a new app window with the app address of our page —
- * appUrlFor), 'auth-popup' (the sign-in
+ * Answer: 'window' (our page in the app: main.js shows a section page over
+ * the terminal, a terminal in a new app window — appUrlFor), 'auth-popup' (the sign-in
  * popup of a provider, in a sandboxed child window), 'external', 'google', 'block'.
  */
 export function decideWindowOpen({ opener, to, authFlow = false }) {
   const kind = classifyUrl(to);
-  if (kind === 'ours') return appUrlFor(to) ? 'window' : 'external';
+  if (kind === 'ours') return 'window';
   if (kind === 'auth') {
     const host = parse(to).hostname.toLowerCase();
     if (underDomain(host, AUTH_POPUP_DOMAINS) && (isLoginPage(opener) || authFlow)) return 'auth-popup';
@@ -215,9 +218,9 @@ export function loginUrl(current, fallback = {}) {
 
 /**
  * A section in the current language: the language and host follow the page.
- * The app sections (APP_SECTIONS: trading, news, favorites, alerts, me) and the
- * portfolio open in the app window; feedback, help and privacy are site pages
- * for the system browser.
+ * The app sections (APP_SECTIONS: trading, news, favorites, alerts, portfolio,
+ * me) open in the app window; feedback, help and privacy are pages of
+ * the site — in the app too, over the terminal (main.js).
  */
 export function sectionUrl(section, current, fallback = {}) {
   const paths = {
@@ -241,18 +244,28 @@ export function sectionUrl(section, current, fallback = {}) {
 // Sections of the app window (the rail on the left is drawn by the site,
 // lib/app-rail.js there): the terminal stays alive, the other sections open in
 // a view over it (main.js).
-export const APP_SECTIONS = ['trading', 'news', 'favorites', 'alerts', 'me'];
+export const APP_SECTIONS = ['trading', 'news', 'favorites', 'alerts', 'portfolio', 'me'];
 
 /** The app section of an address of our site ('trading', 'news', …) or null. */
 export function sectionOf(u) {
-  if (!isOurUrl(u)) return null;
-  const p = parse(u).pathname.replace(/^\/(?:ru|en|es|fr)(?=\/|$)/, '') || '/';
+  const inApp = appUrlFor(u);
+  if (!inApp) return null;
+  const raw = parse(inApp).pathname;
+  const p = raw.replace(/^\/(?:ru|en|es|fr)(?=\/|$)/, '') || '/';
   const m = /^\/app\/desktop\/(trading|news|favorites)\/?$/.exec(p);
   if (m) return m[1];
   if (/^\/alerts(?:\/|$)/.test(p)) return 'alerts';
-  if (/^\/(?:me|portfolio)(?:\/|$)/.test(p)) return 'me';
-  if (READ_PAGES.test(p)) return 'news';
-  return null;
+  // The portfolio — a section of its own since 0.1.6 (the owner, 09.12.2026)
+  if (/^\/portfolio(?:\/|$)/.test(p)) return 'portfolio';
+  if (/^\/me(?:\/|$)/.test(p)) return 'me';
+  // Sign-in pages, /api and /logout belong to the view they started in
+  if (LOGIN_PATH.test(raw) || IN_APP.test(raw)) return null;
+  // Other app paths (an unknown one: the site answers 404) — where they are
+  if (APP_PATH.test(raw)) return null;
+  // Any other page of the site (a story, a symbol, the forum, a blog, a
+  // profile…) — over the terminal, in the view of the news section: the
+  // terminal stays alive (0.1.5 kept only a story and a blog post here)
+  return 'news';
 }
 
 /**
@@ -291,7 +304,8 @@ export const SHORTCUTS = [
   { action: 'open-news', key: '2', mod: true },
   { action: 'open-favorites', key: '3', mod: true },
   { action: 'open-alerts', key: '4', mod: true },
-  { action: 'open-me', key: '5', mod: true },
+  { action: 'open-portfolio', key: '5', mod: true },
+  { action: 'open-me', key: '6', mod: true },
   { action: 'toggle-rail', key: 'b', mod: true },
   { action: 'copy-link', key: 'l', mod: true, shift: true },
 ];

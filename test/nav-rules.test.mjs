@@ -65,17 +65,19 @@ test('foreign https sites: system browser, both for links and new windows', () =
   assert.equal(canOpenExternal('https://example.com/'), true);
 });
 
-test('our pages in a new window: app pages — a new app window, site pages — the browser', () => {
-  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/trading?s=AAPL' }), 'window');
-  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/app/desktop/trading?win=ab12' }), 'window');
-  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.ru/ru' }), 'external');
-  assert.equal(decideWindowOpen({ opener: TRADING, to: 'https://fire.bothub.chat/en/forum' }), 'external');
+test('our pages in a new window stay in the app (main.js: a page over the terminal, a terminal — a new window)', () => {
+  for (const u of ['https://fire.bothub.chat/en/trading?s=AAPL', 'https://fire.bothub.chat/en/app/desktop/trading?win=ab12', 'https://fire.bothub.ru/ru', 'https://fire.bothub.chat/en/forum']) {
+    assert.equal(decideWindowOpen({ opener: TRADING, to: u }), 'window', u);
+  }
 });
 
-test('the app is not the site: only the terminal, sign-in and /api stay in the window', () => {
+// The owner 09.12.2026 (app 0.1.5, Mac): «← News» of a story opened the site's
+// feed in the system browser. Navigation never leaves the app: every page of our
+// site stays in the window, the site's feed and terminal become their app views
+test('navigation never leaves the app: every page of our site stays in the window', () => {
   const A = 'https://fire.bothub.chat/en/app/desktop/trading';
-  // app pages and sign-in — as they are
-  for (const u of [A, `${A}?s=AAPL`, 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading', 'https://fire.bothub.chat/auth/yandex/callback?code=1', 'https://fire.bothub.chat/ru/me', 'https://fire.bothub.chat/api/export/x.csv', 'https://fire.bothub.chat/logout', 'https://fire.bothub.chat/ru/logout', 'https://fire.bothub.ru/fr/logout', 'https://fire.bothub.chat/ru/me/logout-all']) {
+  // app pages, sign-in, /api and every other page of the site — as they are
+  for (const u of [A, `${A}?s=AAPL`, 'https://fire.bothub.ru/ru/login?next=%2Fru%2Fapp%2Fdesktop%2Ftrading', 'https://fire.bothub.chat/auth/yandex/callback?code=1', 'https://fire.bothub.chat/ru/me', 'https://fire.bothub.chat/api/export/x.csv', 'https://fire.bothub.chat/logout', 'https://fire.bothub.chat/ru/logout', 'https://fire.bothub.ru/fr/logout', 'https://fire.bothub.chat/ru/me/logout-all', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.ru/ru/ticker/ru/SBER', 'https://fire.bothub.chat/en/trading/custom-indicators', 'https://fire.bothub.chat/ru/u/Nick', 'https://fire.bothub.chat/ru/blogs', 'https://fire.bothub.chat/ru/forum/news?p=2']) {
     assert.equal(appUrlFor(u), new URL(u).href, u);
     assert.deepEqual(decideNavigation({ from: A, to: u }), { action: 'allow', authFlow: false });
   }
@@ -83,13 +85,22 @@ test('the app is not the site: only the terminal, sign-in and /api stay in the w
   assert.equal(appUrlFor('https://fire.bothub.ru/ru/trading?s=RU:SBER'), 'https://fire.bothub.ru/ru/app/desktop/trading?s=RU:SBER');
   assert.equal(appUrlFor('https://fire.bothub.chat/fr/trading/s/Ab3_x'), 'https://fire.bothub.chat/fr/app/desktop/trading?shared=Ab3_x');
   assert.deepEqual(decideNavigation({ from: A, to: 'https://fire.bothub.chat/es/trading' }), { action: 'rewrite', url: 'https://fire.bothub.chat/es/app/desktop/trading', authFlow: false });
-  // news, forum, markets, the home page — the system browser
-  for (const u of ['https://fire.bothub.chat/en', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.ru/ru/ticker/ru/SBER', 'https://fire.bothub.chat/en/trading/custom-indicators', 'https://fire.bothub.chat/en/app', 'https://fire.bothub.chat/en/app/android/trading', 'https://fire.bothub.chat/ru/logout/x', 'https://fire.bothub.chat/xx/logout']) {
-    assert.equal(appUrlFor(u), null, u);
-    assert.equal(decideNavigation({ from: A, to: u }).action, 'external', u);
+  // the site's news feed — the app news feed with the same choice («← News» of a story)
+  assert.equal(appUrlFor('https://fire.bothub.chat/ru'), 'https://fire.bothub.chat/ru/app/desktop/news');
+  assert.equal(appUrlFor('https://fire.bothub.ru/en/'), 'https://fire.bothub.ru/en/app/desktop/news');
+  assert.equal(appUrlFor('https://fire.bothub.chat/ru?cat=economy&r=all'), 'https://fire.bothub.chat/ru/app/desktop/news?cat=economy&r=all');
+  assert.deepEqual(decideNavigation({ from: 'https://fire.bothub.chat/ru/news/1-x', to: 'https://fire.bothub.chat/ru' }), { action: 'rewrite', url: 'https://fire.bothub.chat/ru/app/desktop/news', authFlow: false });
+  // app pages of another platform — ours
+  assert.equal(appUrlFor('https://fire.bothub.chat/en/app/android/trading'), A);
+  // nothing of our site goes to the browser; foreign sites do
+  for (const u of ['https://fire.bothub.chat/en', 'https://fire.bothub.chat/en/forum', 'https://fire.bothub.chat/en/app', 'https://fire.bothub.chat/ru/logout/x', 'https://fire.bothub.chat/xx/logout']) {
+    assert.notEqual(decideNavigation({ from: A, to: u }).action, 'external', u);
   }
-  // a server redirect to a site page (sign-in with no way back) — the terminal, not the browser
+  assert.equal(decideNavigation({ from: 'https://fire.bothub.chat/ru/news/1-x', to: 'https://www.reuters.com/x' }).action, 'external');
+  // a server redirect to the site's home page (sign-in with no way back) — the terminal
   assert.deepEqual(decideNavigation({ from: 'https://fire.bothub.chat/auth/vk/callback', to: 'https://fire.bothub.chat/ru', redirect: true }), { action: 'rewrite', url: 'https://fire.bothub.chat/ru/app/desktop/trading', authFlow: false });
+  // any other redirect to the home page (/ru/news → /ru) — the app news feed
+  assert.deepEqual(decideNavigation({ from: 'https://fire.bothub.chat/ru/news/1-x', to: 'https://fire.bothub.chat/ru', redirect: true }), { action: 'rewrite', url: 'https://fire.bothub.chat/ru/app/desktop/news', authFlow: false });
   assert.equal(appUrlFor('http://fire.bothub.chat/en/app/desktop/trading'), null);
   assert.equal(siteUrlFor(A), 'https://fire.bothub.chat/en/trading');
   assert.equal(loginUrl(`${A}?s=AAPL`), 'https://fire.bothub.chat/en/login?next=%2Fen%2Fapp%2Fdesktop%2Ftrading%3Fs%3DAAPL');
@@ -203,8 +214,9 @@ test('shortcuts: Ctrl on Windows/Linux, Cmd on macOS; terminal keys are left alo
   assert.equal(shortcutFor(k('1', { control: true }), 'win32'), 'open-trading');
   assert.equal(shortcutFor(k('t', { control: true }), 'win32'), 'new-tab');
   assert.equal(shortcutFor(k('2', { control: true }), 'win32'), 'open-news');
-  assert.equal(shortcutFor(k('5', { meta: true }), 'darwin'), 'open-me');
-  assert.equal(shortcutFor(k('6', { control: true }), 'win32'), null);
+  assert.equal(shortcutFor(k('5', { meta: true }), 'darwin'), 'open-portfolio');
+  assert.equal(shortcutFor(k('6', { control: true }), 'win32'), 'open-me');
+  assert.equal(shortcutFor(k('7', { control: true }), 'win32'), null);
   assert.equal(shortcutFor(k('=', { control: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('+', { control: true, shift: true }), 'linux'), 'zoom-in');
   assert.equal(shortcutFor(k('L', { control: true, shift: true }), 'linux'), 'copy-link');
@@ -291,30 +303,31 @@ test('menu: a name for every theme of the site in four languages', () => {
 });
 
 test('sections of the app window: the address → section; alerts and the portfolio stay in the app', () => {
-  assert.deepEqual(APP_SECTIONS, ['trading', 'news', 'favorites', 'alerts', 'me']);
+  // The portfolio — a section of its own (0.1.6, the owner 09.12.2026), «Me» last
+  assert.deepEqual(APP_SECTIONS, ['trading', 'news', 'favorites', 'alerts', 'portfolio', 'me']);
   assert.equal(sectionOf('https://fire.bothub.chat/ru/app/desktop/trading?s=RU:SBER'), 'trading');
   assert.equal(sectionOf('https://fire.bothub.chat/en/app/desktop/news?kind=blogs'), 'news');
   assert.equal(sectionOf('https://fire.bothub.ru/es/app/desktop/favorites'), 'favorites');
   assert.equal(sectionOf('https://fire.bothub.chat/fr/alerts'), 'alerts');
   assert.equal(sectionOf('https://fire.bothub.chat/ru/me'), 'me');
-  assert.equal(sectionOf('https://fire.bothub.chat/ru/portfolio/abc'), 'me');
-  assert.equal(sectionOf('https://fire.bothub.chat/ru/mexico'), null);
-  // since 0.1.5 a story and a blog post (with likes and comments) open in the news section
-  for (const u of ['https://fire.bothub.chat/ru/news/1-x', 'https://fire.bothub.chat/ru/news/58199', 'https://fire.bothub.ru/en/news/12-nvda/345', 'https://fire.bothub.chat/ru/blogs/77', 'https://fire.bothub.chat/es/blogs/team/fire-apps']) {
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/portfolio/abc'), 'portfolio');
+  assert.equal(sectionOf('https://fire.bothub.chat/en/portfolio?pf=2'), 'portfolio');
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/portfolios'), 'news', 'не раздел портфеля');
+  assert.equal(sectionUrl('portfolio', 'https://fire.bothub.chat/es/me', {}), 'https://fire.bothub.chat/es/portfolio');
+  // every other page of the site opens over the terminal, in the view of the news section
+  for (const u of ['https://fire.bothub.chat/ru/news/1-x', 'https://fire.bothub.chat/ru/news/58199', 'https://fire.bothub.ru/en/news/12-nvda/345', 'https://fire.bothub.chat/ru/blogs/77', 'https://fire.bothub.chat/es/blogs/team/fire-apps', 'https://fire.bothub.chat/ru/mexico', 'https://fire.bothub.chat/ru/ticker/ru/SBER', 'https://fire.bothub.chat/ru/forum', 'https://fire.bothub.chat/ru/blogs', 'https://fire.bothub.chat/ru/u/Nick', 'https://fire.bothub.chat/en/privacy']) {
     assert.equal(sectionOf(u), 'news', u);
     assert.equal(appUrlFor(u), u, u);
   }
-  for (const u of ['https://fire.bothub.chat/ru/news', 'https://fire.bothub.chat/ru/blogs', 'https://fire.bothub.chat/ru/blogs/team', 'https://fire.bothub.chat/ru/blogs/new', 'https://fire.bothub.chat/ru/news/x1', 'https://fire.bothub.chat/ru/blogs/upload']) {
-    assert.equal(sectionOf(u), null, u);
-    assert.notEqual(appUrlFor(u), u, u);
-  }
+  // the site feed is the news section; sign-in, /api and /logout stay where they started
+  assert.equal(sectionOf('https://fire.bothub.chat/ru'), 'news');
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/trading'), 'trading');
+  for (const u of ['https://fire.bothub.chat/ru/login', 'https://fire.bothub.chat/ru/register', 'https://fire.bothub.chat/api/x', 'https://fire.bothub.chat/ru/logout', 'https://fire.bothub.chat/ru/app/desktop/nope']) assert.equal(sectionOf(u), null, u);
   assert.equal(sectionOf('https://evil.example/ru/alerts'), null);
-  for (const u of ['https://fire.bothub.chat/ru/alerts', 'https://fire.bothub.chat/en/portfolio', 'https://fire.bothub.chat/ru/app/desktop/news']) {
+  for (const u of ['https://fire.bothub.chat/ru/alerts', 'https://fire.bothub.chat/en/portfolio', 'https://fire.bothub.chat/ru/app/desktop/news', 'https://fire.bothub.chat/ru/news/123-x', 'https://fire.bothub.chat/ru/forum']) {
     assert.equal(appUrlFor(u), u, u);
     assert.equal(decideNavigation({ from: TRADING, to: u }).action, 'allow', u);
   }
-  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/news/123-x' }).action, 'allow');
-  assert.equal(decideNavigation({ from: TRADING, to: 'https://fire.bothub.chat/ru/forum' }).action, 'external');
 });
 
 test('sign-in through the system browser: what starts it', () => {

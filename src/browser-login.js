@@ -6,6 +6,8 @@
 // 1. The app makes a secret `verifier`, `challenge` = base64url(sha256(verifier))
 //    and a `state`, listens on 127.0.0.1:<random port>/fire-auth and opens the
 //    browser at /<lang>/login?app=desktop&state=…&challenge=…&redirect=….
+//    The browser starts at the app's own loopback page (host-pick.js), which
+//    probes both hosts from the browser and goes on to the one that opens there.
 // 2. The person signs in on the site in any way and presses «Sign in to the
 //    app»; the site sends the browser back to the loopback with a one-time
 //    code (valid 2 minutes) and the state.
@@ -81,10 +83,12 @@ export function sessionCookieOf(answer, host, now = Date.now()) {
 /**
  * Listen on 127.0.0.1 (a random free port) for one return of the browser.
  * onCode(code) → Promise<boolean> (the exchange went through); the browser
- * gets `page(ok)` as the answer. Closes itself after one good return, after
+ * gets `page(ok)` as the answer. pick(reqUrl, res) → true — a request the
+ * page that picks the host answered (host-pick.js pickRoute): the browser
+ * starts there, not at the site. Closes itself after one good return, after
  * `timeoutMs` or after too many wrong requests.
  */
-export function listenForCode({ state, onCode, page, timeoutMs = LOGIN_TIMEOUT_MS }) {
+export function listenForCode({ state, onCode, page, pick = null, timeoutMs = LOGIN_TIMEOUT_MS }) {
   return new Promise((resolve, reject) => {
     let done = false;
     let wrong = 0;
@@ -97,6 +101,8 @@ export function listenForCode({ state, onCode, page, timeoutMs = LOGIN_TIMEOUT_M
         if (++wrong > 20) close();
         return;
       }
+      // The page that picks the host the browser can open (host-pick.js)
+      if (pick && pick(req.url, res)) return;
       const r = parseCallback(req.url, state);
       if (!r.ok || done) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
