@@ -4,6 +4,7 @@
 // for the app's own usage statistics (numbers only). Nothing else from Node or
 // Electron reaches the page. On any other page (a sign-in provider) nothing is
 // exposed — the main process checks the sender address again on its side.
+// Besides, it fills the rail's update button (below) without giving the page a call.
 //
 // The narrow section rail (README, «Узкая полоса разделов»): the rail is the
 // site's markup; the preload puts `fd-rail` (the toggle at its bottom is shown)
@@ -72,6 +73,75 @@ if (ours) {
       e.preventDefault();
       flip(!narrow);
       ipcRenderer.send('fire:rail', narrow);
+    },
+    true,
+  );
+}
+
+// The «Update to X» button at the bottom of the rail, like Telegram Desktop
+// (README, «Обновления — одной кнопкой» → «Кнопка на полосе разделов»). The
+// site draws an empty hidden slot [data-app-update]; the preload fills it from
+// the main process's state (asked once the page is parsed, then `fire:update`
+// on every change), shows it, and on a real press (not a script's .click())
+// asks the main process to restart into the update or open the releases page.
+// The page's own scripts get nothing new: no call, no event, only the button.
+if (ours) {
+  const LANGS = ['ru', 'en', 'es', 'fr'];
+  const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,20})?$/;
+  const norm = (o) => {
+    if (!o || typeof o !== 'object' || (o.kind !== 'ready' && o.kind !== 'manual')) return null;
+    if (typeof o.v !== 'string' || !VERSION_RE.test(o.v)) return null;
+    const labels = {};
+    for (const l of LANGS) {
+      const x = o.labels && o.labels[l];
+      if (!x || typeof x.short !== 'string' || typeof x.title !== 'string') return null;
+      labels[l] = { short: x.short.slice(0, 40), title: x.title.slice(0, 120) };
+    }
+    return { kind: o.kind, v: o.v, labels };
+  };
+  let state = null;
+  const paint = () => {
+    const b = document.querySelector && document.querySelector('[data-app-update]');
+    if (!b) return;
+    if (!state) {
+      b.hidden = true;
+      return;
+    }
+    const l = String((document.documentElement && document.documentElement.lang) || '').toLowerCase().slice(0, 2);
+    const s = state.labels[LANGS.includes(l) ? l : 'en'];
+    const t = b.querySelector('.app-rail-upd-t');
+    const v = b.querySelector('.app-rail-upd-v');
+    if (t) t.textContent = s.short;
+    if (v) v.textContent = state.v;
+    b.title = s.title;
+    b.setAttribute('aria-label', s.title);
+    b.dataset.kind = state.kind;
+    b.hidden = false;
+  };
+  const set = (o) => {
+    state = norm(o);
+    paint();
+  };
+  ipcRenderer.on('fire:update', (_e, o) => set(o));
+  const ask = () => {
+    paint();
+    ipcRenderer
+      .invoke('fire:update-get')
+      .then(set)
+      .catch(() => {});
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ask);
+  else ask();
+  // A section switched without a reload may bring the rail anew — fill it again
+  document.addEventListener('soft-nav', paint);
+  document.addEventListener(
+    'click',
+    (e) => {
+      const b = e.target && e.target.closest ? e.target.closest('[data-app-update]') : null;
+      if (!b) return;
+      e.preventDefault();
+      if (!e.isTrusted || !state) return;
+      ipcRenderer.send('fire:update-press', state.kind);
     },
     true,
   );

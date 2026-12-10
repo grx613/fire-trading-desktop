@@ -38,11 +38,14 @@ const STRINGS = {
   },
   updateTo: { ru: 'Перезапустить и обновить до {v}', en: 'Restart and update to {v}', es: 'Reiniciar y actualizar a {v}', fr: 'Redémarrer et mettre à jour vers {v}' },
   downloadVersion: { ru: 'Скачать версию {v}', en: 'Download version {v}', es: 'Descargar la versión {v}', fr: 'Télécharger la version {v}' },
+  // The button at the bottom of the section rail (update-button.js): a short word, the version under it
+  updateShort: { ru: 'Обновить', en: 'Update', es: 'Actualizar', fr: 'Mettre à jour' },
+  downloadShort: { ru: 'Скачать', en: 'Download', es: 'Descargar', fr: 'Télécharger' },
   updateDownloading: {
-    ru: 'Скачиваем версию {v}. Когда она будет готова, в меню «Помощь» появится «Перезапустить и обновить».',
-    en: 'Downloading version {v}. When it is ready, “Restart and update” appears in the Help menu.',
-    es: 'Descargando la versión {v}. Cuando esté lista, aparecerá «Reiniciar y actualizar» en el menú Ayuda.',
-    fr: 'Téléchargement de la version {v}. Une fois prête, « Redémarrer et mettre à jour » apparaîtra dans le menu Aide.',
+    ru: 'Скачиваем версию {v}. Когда она будет готова, внизу полосы разделов появится кнопка «Обновить».',
+    en: 'Downloading version {v}. When it is ready, an “Update” button appears at the bottom of the section bar.',
+    es: 'Descargando la versión {v}. Cuando esté lista, aparecerá el botón «Actualizar» abajo en la barra de secciones.',
+    fr: 'Téléchargement de la version {v}. Une fois prête, un bouton « Mettre à jour » apparaîtra en bas de la barre des sections.',
   },
   updateNoWrite: {
     ru: 'Обновиться само приложение не может: оно запущено с образа диска, из «Загрузок» или из папки без права записи. Перетащите FiRe Trading в «Программы», запустите оттуда — и дальше обновления будут ставиться одной кнопкой. Новую версию можно скачать и со страницы выпусков.',

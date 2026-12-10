@@ -52,6 +52,7 @@ import { t } from './i18n.js';
 import { createSettings, THEMES } from './settings.js';
 import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_MS, PING_PATH } from './stats.js';
 import { createAutostart } from './autostart.js';
+import { buttonState } from './update-button.js';
 import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, netFetch, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateCheckDue, updateTarget } from './mac-update.js';
 import { APP_NAME, LEGACY_NAME, internalName, profileDir } from './profile.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
@@ -734,10 +735,14 @@ function start() {
   function setRailNarrow(v) {
     const narrow = v === true;
     settings.set('railNarrow', narrow);
-    for (const w of windows) {
-      for (const c of [w.webContents, sections.get(w)?.view.webContents]) if (c && !c.isDestroyed() && isOurUrl(c.getURL())) c.send('fire:rail', narrow);
-    }
+    toOurPages('fire:rail', narrow);
     rebuildMenus();
+  }
+  // Every page of ours in every window: the terminal and the section view over it
+  function toOurPages(ch, v) {
+    for (const w of windows) {
+      for (const c of [w.webContents, sections.get(w)?.view.webContents]) if (c && !c.isDestroyed() && isOurUrl(c.getURL())) c.send(ch, v);
+    }
   }
 
   async function setTheme(k) {
@@ -1079,6 +1084,14 @@ function start() {
   ipcMain.on('fire:rail', (e, v) => {
     if (fromOurPage(e) && typeof v === 'boolean') setRailNarrow(v);
   });
+  // The update button at the bottom of the rail (update-button.js): its state
+  // when a page is parsed, and a real press — the same path as the menu item
+  ipcMain.handle('fire:update-get', (e) => (fromOurPage(e) ? buttonState(update) : null));
+  ipcMain.on('fire:update-press', (e, kind) => {
+    if (!fromOurPage(e)) return;
+    if (kind === 'ready' && update.ready) installUpdate();
+    else if (kind === 'manual' && update.manual) openExternal(RELEASES_URL);
+  });
   ipcMain.on('fire:unread', (e, n) => {
     if (fromOurPage(e) && Number.isInteger(n) && n >= 0) setUnread(n);
   });
@@ -1098,6 +1111,11 @@ function start() {
     if (update.manual) return [{ label: t(l, 'downloadVersion', { v: update.manual }), click: () => openExternal(RELEASES_URL) }, { type: 'separator' }];
     return [];
   }
+  // Menus and the rail button of every page follow the state together
+  function updateChanged() {
+    rebuildMenus();
+    toOurPages('fire:update', buttonState(update));
+  }
   function announce(key, v, onClick) {
     if (!Notification.isSupported()) return;
     const n = new Notification({ title: APP_NAME, body: t(lang(), key, { v }), icon: iconPath('icon-192.png') });
@@ -1109,7 +1127,7 @@ function start() {
     update.ready = v;
     update.manual = null;
     update.swap = swap;
-    rebuildMenus();
+    updateChanged();
     announce('updateReady', v, () => installUpdate());
   }
   function installUpdate({ relaunch = true } = {}) {
@@ -1132,7 +1150,7 @@ function start() {
       if (!relaunch) return;
       update.ready = null;
       update.manual = sw.version;
-      rebuildMenus();
+      updateChanged();
       dialog.showMessageBox({ type: 'warning', message: t(lang(), 'updateError') });
     }
   }
@@ -1203,7 +1221,7 @@ function start() {
       if (!manual && update.manual === feed.version) return;
       update.manual = feed.version;
       update.reason = can.ok ? 'no-zip' : can.reason;
-      rebuildMenus();
+      updateChanged();
       if (manual) {
         const r = await dialog.showMessageBox({ type: 'info', message: t(l, 'updateManual', { v: feed.version }), detail: t(l, can.ok ? 'updateError' : 'updateNoWrite'), buttons: [t(l, 'openInBrowser'), t(l, 'ok')], defaultId: 0, cancelId: 1 });
         if (r.response === 0) openExternal(RELEASES_URL);

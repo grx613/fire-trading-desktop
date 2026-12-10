@@ -53,7 +53,8 @@ test('main process: always answers the preload (a sync question must not hang th
   assert.match(main, /ipcMain\.on\('fire:rail-get', \(e\) => \{\s*e\.returnValue = /);
   assert.match(main, /case 'toggle-rail':/);
   assert.match(main, /item\('toggle-rail', t\(l, 'railNarrow'\), \{ type: 'checkbox', checked: settings\.get\('railNarrow'\) \}\)/);
-  assert.match(main, /c\.send\('fire:rail', narrow\)/, 'every page of every window gets the new state');
+  assert.match(main, /toOurPages\('fire:rail', narrow\)/, 'every page of every window gets the new state');
+  assert.match(main, /function toOurPages\(ch, v\) \{[\s\S]{0,260}sections\.get\(w\)\?\.view\.webContents[\s\S]{0,120}c\.send\(ch, v\)/, 'terminal and section view');
 });
 
 // ---------- the preload, in a sandbox with a fake page ----------
@@ -74,7 +75,8 @@ function runPreload({ host = 'fire.bothub.chat', narrow = false, htmlAtStart = f
   const html = { classList: fakeClassList() };
   const document = {
     documentElement: htmlAtStart ? html : null,
-    addEventListener: (type, fn) => type === 'click' && (clickHandler = fn),
+    // the first click listener is the rail toggle's; the update button's is tested in update-button.test.mjs
+    addEventListener: (type, fn) => type === 'click' && !clickHandler && (clickHandler = fn),
   };
   class MutationObserver {
     constructor(fn) {
@@ -95,6 +97,7 @@ function runPreload({ host = 'fire.bothub.chat', narrow = false, htmlAtStart = f
       sendSync: (ch) => (ch === 'fire:rail-get' ? narrow : undefined),
       send: (ch, v) => sent.push([ch, v]),
       on: (ch, fn) => (handlers[ch] = fn),
+      invoke: () => Promise.resolve(null), // the update button's question (update-button.test.mjs)
     },
   };
   const code = fs.readFileSync(path.join(SRC, 'preload.cjs'), 'utf8');
