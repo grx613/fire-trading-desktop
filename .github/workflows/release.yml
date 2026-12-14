@@ -3,6 +3,13 @@
 # repository — nothing is visible to users or to the in-app updater until the
 # draft is published by hand (README, "Release").
 #
+# Every platform checks the file it built before anything is uploaded: the app
+# is started in self-test mode (FIRE_DESKTOP_SELFTEST) and must open the terminal
+# of the live site and quit with 0 — Linux the AppImage (test/smoke-linux.mjs),
+# Windows the NSIS installer installed silently, macOS the .app. Only when all
+# three builds pass does the "release" job create the draft (0.1.8, 14.12.2026:
+# a draft was ready while Windows had never been started).
+#
 # Signing is off until the certificates exist. When they do, add the repository
 # secrets below (names only; values never go into the repository):
 #   macOS:   CSC_LINK (base64 .p12 of "Developer ID Application"), CSC_KEY_PASSWORD,
@@ -46,13 +53,12 @@ jobs:
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != package.json $v"; exit 1; }
       - run: npm ci
       - run: npm test
-      - name: rpm tools
+      - name: rpm tools and a virtual screen
         if: matrix.target == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y rpm
-      - name: Build and upload to the draft release
+        run: sudo apt-get update && sudo apt-get install -y rpm xvfb
+      - name: Build (nothing is uploaded yet)
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -82,8 +88,34 @@ jobs:
               fi
               ;;
           esac
-          npx electron-builder "${args[@]}" "${extra[@]}" --publish always
-      - name: No keychain use on macOS (0.1.2)
+          npx electron-builder "${args[@]}" "${extra[@]}" --publish never
+      - name: Self-test of the AppImage
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          node test/smoke-linux.mjs dist/FiRe-Trading-*-linux-x86_64.AppImage --lang en --out "$RUNNER_TEMP/selftest"
+      - name: Self-test of the installer
+        # The installer users get, installed silently for this user; then the
+        # installed app is started in self-test mode
+        if: matrix.target == 'win'
+        shell: bash
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          # //S — the NSIS /S (silent) through Git Bash path conversion
+          ./dist/FiRe-Trading-$v-win-x64.exe //S
+          progs="$(cygpath -u "$LOCALAPPDATA")/Programs"
+          exe=""
+          for i in $(seq 1 60); do
+            exe="$(find "$progs" -name 'BotHub FiRe.exe' 2>/dev/null | head -1)"
+            [ -n "$exe" ] && break
+            sleep 2
+          done
+          [ -n "$exe" ] || { echo "::error::the installer did not install BotHub FiRe.exe"; ls -R "$progs" 2>/dev/null | head -50; exit 1; }
+          sleep 5
+          echo "installed: $exe"
+          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" timeout 240 "$exe" || echo "exit code $?"
+          node scripts/selftest-verdict.mjs "$RUNNER_TEMP/selftest.json" "$v"
+      - name: Self-test on macOS, no keychain use (0.1.2)
         # The app must not touch the login keychain (use-mock-keychain in
         # src/main.js): otherwise macOS asks for its password on every start
         # of an unsigned build. Run the self-test, then the keychain must have
@@ -91,20 +123,38 @@ jobs:
         if: matrix.target == 'mac'
         shell: bash
         run: |
+          v="$(node -p "require('./package.json').version")"
           app="$(ls -d dist/mac-arm64/*.app 2>/dev/null | head -1)"
           [ -n "$app" ] || { echo "::error::no arm64 app in dist/mac-arm64"; exit 1; }
-          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" "$app/Contents/MacOS/FiRe Trading" || echo "self-test did not pass (the keychain check still counts)"
-          cat "$RUNNER_TEMP/selftest.json" 2>/dev/null || true
+          FIRE_DESKTOP_SELFTEST="$RUNNER_TEMP/selftest.json" "$app/Contents/MacOS/FiRe Trading" || echo "exit code $?"
           for n in "FiRe Trading" "BotHub FiRe"; do
             if security find-generic-password -s "$n Safe Storage" >/dev/null 2>&1; then
               echo "::error::the app used the login keychain ($n Safe Storage)"
               exit 1
             fi
           done
+          node scripts/selftest-verdict.mjs "$RUNNER_TEMP/selftest.json" "$v"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: selftest-${{ matrix.target }}
+          path: ${{ runner.temp }}/selftest*
+          if-no-files-found: ignore
+      - name: The built files for the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/FiRe-Trading-*
+            dist/latest*.yml
 
-  packaging:
-    # Checksums for users and filled-in manifests for the package managers
-    # (Homebrew, winget, AUR, Flathub, Snap) — as a workflow artifact for the
+  release:
+    # The draft release — only after all three builds passed their self-tests;
+    # checksums for users and filled-in manifests for the package managers
+    # (Homebrew, winget, AUR, Flathub, Snap) as a workflow artifact for the
     # maintainer; nothing is submitted anywhere from here.
     needs: build
     runs-on: ubuntu-24.04
@@ -113,18 +163,25 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - name: Download the release files
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Draft release with the files and SHA256SUMS
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p dist
-          gh release download "$GITHUB_REF_NAME" -D dist -p '*.dmg' -p '*.zip' -p '*.exe' -p '*.deb' -p '*.rpm' -p '*.AppImage'
-      - name: SHA256SUMS to the draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for f in latest.yml latest-mac.yml latest-linux.yml; do
+            grep -qx "version: $v" "dist/$f" || { echo "::error::dist/$f is not version $v"; exit 1; }
+          done
           (cd dist && sha256sum FiRe-Trading-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
-          gh release upload "$GITHUB_REF_NAME" dist/SHA256SUMS.txt --clobber
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/FiRe-Trading-* dist/latest*.yml dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$v" --notes "" dist/FiRe-Trading-* dist/latest*.yml dist/SHA256SUMS.txt
+          fi
       - run: node scripts/manifests.mjs --dir dist --out dist/packaging
       - uses: actions/upload-artifact@v7
         with:

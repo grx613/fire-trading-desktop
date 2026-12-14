@@ -125,7 +125,16 @@ export async function startApp({ pw, port, display, lang = 'ru', home, env: extr
   if (process.env.APP_LD) appEnv.LD_LIBRARY_PATH = process.env.APP_LD;
   const args = [`--host-resolver-rules=${hostRules(port)}`, '--ignore-certificate-errors', `--lang=${lang}`, APP_DIR];
   if (process.platform === 'linux') args.unshift('--no-sandbox');
-  const app = await pw._electron.launch({ executablePath: electron, args, env: appEnv, timeout: 60_000 });
+  // The first start of a freshly unpacked Electron on a CI machine is slow (Windows
+  // scans the new binary): 60 s was not enough on windows-2022 (14.12.2026)
+  let app;
+  try {
+    app = await pw._electron.launch({ executablePath: electron, args, env: appEnv, timeout: LAUNCH_TIMEOUT });
+  } catch (e) {
+    // What the app said when Playwright could not attach: start it plainly for a while
+    if (process.env.E2E_OUT) launchDiag(electron, args, appEnv, path.join(process.env.E2E_OUT, 'launch.log'));
+    throw e;
+  }
   // The system browser: remember the address instead of opening it
   await app.evaluate(({ shell }) => {
     globalThis.__e2eOpened = [];
@@ -133,6 +142,11 @@ export async function startApp({ pw, port, display, lang = 'ru', home, env: extr
       globalThis.__e2eOpened.push(String(u));
     };
   });
+  // The app takes its language from the system — English on the macOS and Windows
+  // machines of CI, while the tests (the fake site, the menu labels) speak `lang`.
+  // Switch it the way «Me → Language» does: open the terminal in that language,
+  // the app adopts it for every window and keeps it in its settings (setLang)
+  await ensureLang(app, lang);
   const opened = () => app.evaluate(() => globalThis.__e2eOpened.slice());
   const waitOpened = async (n, ms = 15_000) => {
     const t0 = Date.now();
@@ -208,6 +222,40 @@ export async function startApp({ pw, port, display, lang = 'ru', home, env: extr
       if (own) fs.rmSync(home, { recursive: true, force: true });
     },
   };
+}
+
+export const LAUNCH_TIMEOUT = Number(process.env.E2E_LAUNCH_TIMEOUT) || 180_000;
+
+/** The app address in another language: /<l>/app/… → /<lang>/app/…, or null when it is already `lang`. */
+export function relangAppUrl(url, lang) {
+  const m = /^(https:\/\/[^/]+)\/(ru|en|es|fr)(\/app\/.*)$/.exec(String(url || ''));
+  return m && m[2] !== lang ? `${m[1]}/${lang}${m[3]}` : null;
+}
+
+async function ensureLang(app, lang, ms = 60_000) {
+  const t0 = Date.now();
+  for (;;) {
+    const url = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()).find((u) => /^https:\/\/[^/]+\/(ru|en|es|fr)\/app\//.test(u)) || '').catch(() => '');
+    if (url) {
+      const to = relangAppUrl(url, lang);
+      if (to) await app.evaluate(({ BrowserWindow }, [from, to]) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === from)?.webContents.loadURL(to).catch(() => {}), [url, to]);
+      return;
+    }
+    if (Date.now() - t0 > ms) return; // the test itself reports what did not open
+    await sleep(250);
+  }
+}
+
+function launchDiag(electron, args, vars, file) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const r = spawnSync(electron, args, { env: { ...vars, ELECTRON_ENABLE_LOGGING: '1' }, timeout: 30_000, encoding: 'utf8' });
+    fs.writeFileSync(file, `status ${r.status} signal ${r.signal} error ${r.error?.message || ''}\n--- stdout\n${r.stdout || ''}\n--- stderr\n${r.stderr || ''}\n`);
+  } catch (e) {
+    try {
+      fs.writeFileSync(file, `diag failed: ${e?.message || e}\n`);
+    } catch {}
+  }
 }
 
 /** Wait until fn() gives a truthy value; → that value. */

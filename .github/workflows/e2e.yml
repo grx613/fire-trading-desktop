@@ -34,6 +34,14 @@ jobs:
       # Playwright is not a dependency of the app: only for this run
       - run: npm i --no-save playwright-core@1.49.1
       - run: npm run prepare-assets
+      # Fetch and start the Electron binary once before the test: its first start
+      # on a fresh machine is slow (windows-2022: electron.launch timed out at 60 s,
+      # 14.12.2026); the harness also waits up to E2E_LAUNCH_TIMEOUT for the launch
+      - name: Electron binary ready
+        shell: bash
+        run: |
+          e="$(node -p "require('electron')")"
+          timeout 180 "$e" --version || echo "electron --version: exit $?"
       - name: OpenSSL with -addext (macOS ships LibreSSL)
         if: runner.os == 'macOS'
         run: echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
@@ -41,6 +49,7 @@ jobs:
         shell: bash
         env:
           E2E_OUT: ${{ runner.temp }}/e2e
+          E2E_LAUNCH_TIMEOUT: '180000'
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a node test/login-e2e.mjs; else node test/login-e2e.mjs; fi
       - uses: actions/upload-artifact@v7
