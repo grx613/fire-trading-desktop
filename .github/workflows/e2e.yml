@@ -1,0 +1,50 @@
+# End-to-end sign-in in the real app on macOS, Windows and Linux
+# (test/login-e2e.mjs: Playwright for Electron against a fake site on the
+# loopback; nothing goes to the real site). Runs on every push and by hand;
+# look at it before publishing a draft release (README, "Release").
+name: e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-in:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-2022
+          - os: macos-15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Playwright is not a dependency of the app: only for this run
+      - run: npm i --no-save playwright-core@1.49.1
+      - run: npm run prepare-assets
+      - name: OpenSSL with -addext (macOS ships LibreSSL)
+        if: runner.os == 'macOS'
+        run: echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - name: Sign-in end to end
+        shell: bash
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a node test/login-e2e.mjs; else node test/login-e2e.mjs; fi
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-${{ matrix.os }}
+          path: ${{ runner.temp }}/e2e

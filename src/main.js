@@ -25,11 +25,19 @@ import { fileURLToPath } from 'node:url';
 import updaterPkg from 'electron-updater';
 import {
   APP_COOKIE,
+  LANGS,
   OUR_HOSTS,
   PLATFORM,
   accelerator,
+  accountMenu,
   appUrlFor,
-  loginUrl,
+  browserOpenTarget,
+  menuBarHidden,
+  publicUrlFor,
+  withLang,
+  actionSection,
+  siteDown,
+  STATE_SECTIONS,
   siteUrlFor,
   canOpenExternal,
   classifyUrl,
@@ -53,7 +61,7 @@ import { createSettings, THEMES } from './settings.js';
 import { createCounter, headerValue, newInstallId, pingBody, HEADER, PING_EVERY_MS, PING_PATH } from './stats.js';
 import { createAutostart } from './autostart.js';
 import { buttonState } from './update-button.js';
-import { FEED_URL, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, netFetch, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateCheckDue, updateTarget } from './mac-update.js';
+import { FEED_URL, FOCUS_CHECK_MS, RELEASES_URL, MAX_ZIP_BYTES, bundleRootOf, guardedFetch, hashMatches, isNewer, legacyRemovable, legacySibling, netFetch, parseLatestYml, pickZip, plistInfo, renamePlan, renameScript, replaceable, swapScript, unpackedOk, updateCheckDue, updateTarget } from './mac-update.js';
 import { APP_NAME, LEGACY_NAME, internalName, profileDir } from './profile.js';
 import { ANALYTICS_RE, CHECK_HEADER } from './self-check.js';
 import { LOGIN_PATH_API, browserLoginUrl, listenForCode, newPkce, sessionCookieOf } from './browser-login.js';
@@ -65,8 +73,14 @@ const { autoUpdater } = updaterPkg;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ASSETS = path.join(here, '..', 'assets');
 const PRELOAD = path.join(here, 'preload.cjs');
+// How long a section that shows the terminal's state waits for the terminal's save (showSection)
+const SAVE_WAIT_MS = 2500;
 const AUTH_FLOW_MS = 10 * 60 * 1000;
 const isMac = process.platform === 'darwin';
+// Linux: the GTK menu bar is hidden, the menu opens from the rail's «Menu» button and F10 (nav-rules.js)
+const MENU_HIDDEN = menuBarHidden(process.platform);
+// How long after «Open in the browser» coming back to the app draws the page that asked again
+const BROWSER_RETURN_MS = 30 * 60 * 1000;
 
 // The profile folder and, on Linux, the internal name stay those of 0.1.2
 // («BotHub FiRe»): the app was renamed to «FiRe Trading» in 0.1.3, and
@@ -125,6 +139,7 @@ function start() {
   const notifyGate = createNotifyGate();
   const usage = createCounter();
   const shown = new Map(); // tag → Notification (kept so the click handler is not collected)
+  let browserReturn = null; // { id, at }: the page that sent the person to the browser (D11)
 
   const lang = () => settings.get('lang') || langFromLocale((app.getPreferredSystemLanguages?.() || [])[0] || app.getLocale());
   const host = () => settings.get('host');
@@ -222,8 +237,17 @@ function start() {
       if (CHECK) c.setAudioMuted(true);
     }
     const c = s.view.webContents;
-    if (c.getURL() !== url) c.loadURL(url).catch(() => {});
-    else if (['favorites', 'alerts', 'portfolio'].includes(sectionOf(url))) c.reload();
+    // A section that shows the terminal's state: what the terminal has not sent yet goes to the
+    // account first (no longer than SAVE_WAIT_MS), then the section reads it (STATE_SECTIONS)
+    const load = () => {
+      if (c.isDestroyed()) return;
+      if (c.getURL() !== url) c.loadURL(url).catch(() => {});
+      else if (STATE_SECTIONS.includes(sectionOf(url))) c.reload();
+    };
+    if (STATE_SECTIONS.includes(sectionOf(url)) && !win.webContents.isDestroyed()) {
+      const saved = win.webContents.executeJavaScript('window.__trading?.saveNow?.()', true).catch(() => null);
+      Promise.race([saved, new Promise((res) => setTimeout(res, SAVE_WAIT_MS))]).then(load);
+    } else load();
     revealSection(win);
     usage.add('section');
   }
@@ -257,6 +281,15 @@ function start() {
   const onNavigate = (contents, e, to, kind) => {
     if (e.isMainFrame === false) return; // frames inside our pages (sign-in widgets) live by the page's own rules
     if (offline.has(contents.id) && kind === 'navigate') offline.delete(contents.id);
+    // «Open in the browser» of the site (linking a sign-in service, Alor in one step): the place opens
+    // in the system browser; back in the app, the page that asked is drawn again (browserReturn)
+    const inBrowser = kind === 'navigate' ? browserOpenTarget(to) : null;
+    if (inBrowser) {
+      e.preventDefault();
+      browserReturn = { id: contents.id, at: Date.now() };
+      openExternal(inBrowser);
+      return;
+    }
     // Sign-in through the system browser: the app's button and Google
     if (kind === 'navigate' && isBrowserLoginStart(to)) {
       e.preventDefault();
@@ -311,11 +344,9 @@ function start() {
         contents.loadURL(inApp || home).catch(() => {});
         return;
       }
+      // A page in another language (the language row of «Me»): the language of the whole app
       const l = langFromUrl(url);
-      if (l && l !== settings.get('lang')) {
-        settings.set('lang', l);
-        rebuildMenus();
-      }
+      if (l && l !== settings.get('lang')) setLang(l);
       return;
     }
     if (offline.has(contents.id) && url.startsWith('data:text/html')) return;
@@ -328,6 +359,15 @@ function start() {
     contents.on('will-navigate', (e, url) => onNavigate(contents, e, e.url || url, 'navigate'));
     contents.on('will-redirect', (e, url) => onNavigate(contents, e, e.url || url, 'redirect'));
     contents.on('did-navigate', (_e, url) => guardLoaded(contents, url));
+    // The site answers, but only its gateway does (502 while it restarts, Cloudflare's 52x): the
+    // app's own «Cannot reach the site» page, which tries again, rather than an empty dark view
+    contents.on('did-navigate', (_e, url, code) => {
+      if (!isOurUrl(url)) return;
+      if (siteDown(code)) {
+        showOffline(contents, url);
+        checkHost(ERROR_GAP_MS);
+      } else offline.delete(contents.id);
+    });
     // When the page last asked for its address and got it (account-sync.js: a
     // page that did so after the session cookie changed is not reloaded once more)
     const noteNav = (e, _url, isInPlace, isMainFrame) => {
@@ -409,8 +449,11 @@ function start() {
       backgroundColor: '#07080d',
       title: APP_NAME,
       icon: isMac ? undefined : iconPath('icon-512.png'),
+      // Linux: no GTK menu bar over the app — the menu opens from the rail's button or F10 (menuBarHidden)
+      autoHideMenuBar: MENU_HIDDEN,
       webPreferences: webPrefs(),
     });
+    if (MENU_HIDDEN) win.setMenuBarVisibility(false);
     windows.add(win);
     if (!first) usage.add('window');
     const contents = win.webContents;
@@ -492,7 +535,7 @@ function start() {
   function showOffline(contents, url) {
     offline.set(contents.id, url);
     const l = lang();
-    const html = `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${APP_NAME}</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}a{color:#ff7a3d}</style></head><body><div><h1>${esc(t(l, 'offlineTitle'))}</h1><p>${esc(t(l, 'offlineText'))}</p><p><a href="${esc(url)}">${esc(t(l, 'retry'))}</a></p></div></body></html>`;
+    const html = `<!doctype html><html lang="${l}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${APP_NAME}</title><style>body{background:#07080d;color:#e8eaf0;font:16px/1.5 system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}a{color:#ff7a3d}</style></head><body><div><h1>${esc(t(l, 'offlineTitle'))}</h1><p>${esc(t(l, 'offlineText'))}</p><p><a href="${esc(url)}">${esc(t(l, 'retry'))}</a>${isSectionView(contents) ? ` · <a href="${esc(startUrl({ lang: langFromUrl(url) || l, host: host() }))}">${esc(APP_NAME)}</a>` : ''}</p></div></body></html>`;
     contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
     setTimeout(() => {
       if (!contents.isDestroyed() && offline.get(contents.id) === url) contents.loadURL(url).catch(() => {});
@@ -505,8 +548,14 @@ function start() {
     const c = activeContents(win);
     const cur = c?.getURL() || '';
     const fallback = { lang: lang(), host: host() };
-    const sec = /^open-(news|favorites|alerts|portfolio|me)$/.exec(action);
-    if (sec) return win && showSection(win, sectionUrl(sec[1], cur, fallback));
+    // Sections over the terminal (actionSection): the rail's sections, «Sign in in the app
+    // window» («Me»: the sign-in page for a guest, the account when signed in), the site's
+    // feedback, help and privacy — the terminal is never unloaded for them
+    const sec = actionSection(action);
+    if (sec) {
+      if (action === 'login-window') usage.add('login');
+      return win && showSection(win, sectionUrl(sec, cur, fallback));
+    }
     switch (action) {
       case 'new-window':
         return showWindow(createWindow(sectionUrl('trading', cur, fallback)));
@@ -543,27 +592,21 @@ function start() {
         return win?.webContents.executeJavaScript('window.__trading?.tour?.()', true).catch(() => {});
       case 'open-site':
         return openExternal(siteUrlFor(cur, fallback));
-      // Pages of the site: in the app, over the terminal (navigation never leaves the app)
-      case 'help-scripts':
-      case 'feedback':
-        return win && showSection(win, sectionUrl(action === 'feedback' ? 'feedback' : 'help', cur, fallback));
-      case 'privacy':
-        return win && showSection(win, sectionUrl('privacy', cur, fallback));
       case 'login':
         usage.add('login');
         return browserLogin(loginOrigin(win, null));
-      case 'login-window':
-        // The sign-in page in the window (phrase, Telegram, Yandex, VK; Google — through the browser)
-        usage.add('login');
-        hideSection(win);
-        return win?.webContents.loadURL(loginUrl(win.webContents.getURL(), fallback)).catch(() => {});
       case 'logout':
         return signOut();
       case 'about':
         return dialog.showMessageBox(win || undefined, { type: 'info', title: APP_NAME, message: APP_NAME, detail: t(lang(), 'aboutText', { v: app.getVersion() }) });
-      case 'copy-link':
-        if (isOurUrl(cur)) clipboard.writeText(cur);
+      case 'copy-link': {
+        // The public address of the place, not the app's own (publicUrlFor)
+        const pub = publicUrlFor(cur);
+        if (pub) clipboard.writeText(pub);
         return;
+      }
+      case 'app-menu':
+        return popAppMenu(win);
       case 'toggle-rail':
         return setRailNarrow(!settings.get('railNarrow'));
       default:
@@ -576,7 +619,7 @@ function start() {
     if (p.linkURL && /^https:/.test(p.linkURL)) {
       if (appUrlFor(p.linkURL)) items.push({ label: t(l, 'openLinkNewWindow'), click: () => createWindow(appUrlFor(p.linkURL)) });
       else items.push({ label: t(l, 'openInBrowser'), click: () => openExternal(p.linkURL) });
-      items.push({ label: t(l, 'copyLink'), click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
+      items.push({ label: t(l, 'copyLink'), click: () => clipboard.writeText(publicUrlFor(p.linkURL) || p.linkURL) }, { type: 'separator' });
     }
     if (p.isEditable) items.push({ label: t(l, 'cut'), role: 'cut' }, { label: t(l, 'copy'), role: 'copy' }, { label: t(l, 'paste'), role: 'paste' }, { label: t(l, 'selectAll'), role: 'selectAll' });
     else if (p.selectionText) items.push({ label: t(l, 'copy'), role: 'copy' });
@@ -625,7 +668,8 @@ function start() {
       const s = SHORTCUTS.find((x) => x.action === action);
       return { label, accelerator: s ? accelerator(s) : undefined, registerAccelerator: isMac, click: () => runAction(action), ...extra };
     };
-    const themeNow = settings.get('theme');
+    // No theme chosen yet — the site's default one is on screen (DEFAULT_THEME there)
+    const themeNow = settings.get('theme') || THEMES[0];
     const file = {
       label: t(l, 'menuFile'),
       submenu: [
@@ -662,16 +706,25 @@ function start() {
           label: t(l, 'zoom'),
           submenu: [item('zoom-in', t(l, 'zoomIn')), item('zoom-out', t(l, 'zoomOut')), item('zoom-reset', t(l, 'zoomReset'))],
         },
+        // The language of the app: every page of every window is drawn again in it (setLang)
+        {
+          label: t(l, 'language'),
+          submenu: LANGS.map((k) => ({ label: t(k, 'langName'), type: 'radio', checked: l === k, click: () => setLang(k) })),
+        },
         { type: 'separator' },
         item('reload', t(l, 'reload')),
         item('back', t(l, 'back')),
         item('forward', t(l, 'forward')),
-        item('copy-link', t(l, 'copyLink')),
+        item('copy-link', t(l, 'copyPageLink')),
       ],
     };
+    // Only what can be done now: a guest signs in, a signed-in person sees who and signs out (accountMenu)
+    const ACCOUNT_LABELS = { login: 'signInBrowser', 'login-window': 'signIn', 'open-me': 'secMe', logout: 'signOut', 'open-site': 'openSite' };
     const account = {
       label: t(l, 'menuAccount'),
-      submenu: [item('login', t(l, 'signInBrowser')), item('login-window', t(l, 'signIn')), item('logout', t(l, 'signOut')), { type: 'separator' }, item('open-site', t(l, 'openSite'))],
+      submenu: accountMenu({ signedIn: isSignedIn(accountState), nick: accountNick }).map((x) =>
+        x.separator ? { type: 'separator' } : x.nick ? { label: t(l, 'loginAs', { nick: x.nick }), enabled: false } : item(x.action, t(l, ACCOUNT_LABELS[x.action])),
+      ),
     };
     const help = {
       label: t(l, 'menuHelp'),
@@ -745,6 +798,36 @@ function start() {
     }
   }
 
+  // The language of the app (View → Language, the language row of «Me»; full audit 12.12.2026,
+  // D13): the menus at once, every page of ours in every window — the terminal and the
+  // section view — in the new language, as a theme is applied to all of them
+  function setLang(l) {
+    if (!LANGS.includes(l)) return;
+    settings.set('lang', l);
+    for (const w of windows) {
+      for (const c of [w.webContents, sections.get(w)?.view.webContents]) {
+        if (!c || c.isDestroyed()) continue;
+        const cur = offline.get(c.id) || c.getURL();
+        if (!isOurUrl(cur) || langFromUrl(cur) === l) continue;
+        if (offline.has(c.id)) {
+          offline.set(c.id, withLang(cur, l));
+          continue;
+        }
+        // The terminal sends what waits to the account first (as before a state section): nothing drawn is lost
+        const saved = c === w.webContents ? c.executeJavaScript('window.__trading?.saveNow?.()', true).catch(() => null) : null;
+        Promise.race([saved, new Promise((res) => setTimeout(res, saved ? SAVE_WAIT_MS : 0))]).then(() => !c.isDestroyed() && c.loadURL(withLang(cur, l)).catch(() => {}));
+      }
+    }
+    rebuildMenus();
+  }
+
+  // The app menu as a popup (Linux, where the menu bar is hidden: the rail's «Menu» button, F10);
+  // x, y — inside the window, by default its top left corner
+  function popAppMenu(win, x = 8, y = 8) {
+    if (!win || win.isDestroyed()) return;
+    appMenu().popup({ window: win, x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) });
+  }
+
   async function setTheme(k) {
     if (!THEMES.includes(k)) return;
     settings.set('theme', k);
@@ -771,7 +854,8 @@ function start() {
   // everywhere» — changes the session cookie. Every page of ours drawn for the
   // previous account is drawn again: the terminal and the section view of each
   // window, shown or hidden; a sign-in page goes where it was taking the person.
-  let account = null; // the last seen accountStateOf; null — not read yet
+  let accountState = null; // the last seen accountStateOf; null — not read yet
+  let accountNick = ''; // the nick of the signed-in account for the Account menu ('' — a guest or not read yet)
   let accountChain = Promise.resolve();
   let accountTimer = null;
   const readAccount = () => session.defaultSession.cookies.get({ name: SESSION_COOKIE }).then(accountStateOf, () => null);
@@ -811,13 +895,31 @@ function start() {
         await mirrorSession().catch(() => {});
         const now = await readAccount();
         if (now == null) return;
-        const was = account;
-        account = now;
+        const was = accountState;
+        accountState = now;
+        // The Account menu follows the account (D19): at the first look and at every change
+        if (was !== now) readNick(now);
         if (!force && (was === null || was === now)) return;
         refreshForAccount(isSignedIn(now), changedAt);
       })
       .catch(() => {});
     return accountChain;
+  }
+  // Who is signed in, for the Account menu: the menu is rebuilt at once (signed in or not)
+  // and again with the nick when the site answers
+  function readNick(state) {
+    accountNick = '';
+    rebuildMenus();
+    if (!isSignedIn(state)) return;
+    session.defaultSession
+      .fetch(`https://${host()}/api/app/me`, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(15_000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((me) => {
+        if (accountState !== state || !me?.nick) return;
+        accountNick = String(me.nick).slice(0, 40);
+        rebuildMenus();
+      })
+      .catch(() => {});
   }
   function watchAccount() {
     session.defaultSession.cookies.on('changed', (_e, cookie) => {
@@ -1092,6 +1194,18 @@ function start() {
     if (kind === 'ready' && update.ready) installUpdate();
     else if (kind === 'manual' && update.manual) openExternal(RELEASES_URL);
   });
+  // The «Menu» button of the rail: shown only where the menu bar is hidden (asked by the preload at
+  // page start), pressed — the app menu under it
+  ipcMain.on('fire:menu-get', (e) => {
+    e.returnValue = MENU_HIDDEN;
+  });
+  ipcMain.on('fire:menu', (e, at) => {
+    if (!fromOurPage(e) || !MENU_HIDDEN) return;
+    const win = ownerOf(e.sender);
+    const x = Number(at?.x);
+    const y = Number(at?.y);
+    popAppMenu(win, Number.isFinite(x) ? x : 8, Number.isFinite(y) ? y : 8);
+  });
   ipcMain.on('fire:unread', (e, n) => {
     if (fromOurPage(e) && Number.isInteger(n) && n >= 0) setUnread(n);
   });
@@ -1365,14 +1479,26 @@ function start() {
         });
         setTimeout(() => trashLegacyCopy().catch(() => {}), 20000);
         setTimeout(() => checkUpdates(false), 15000);
-        // Every 6 h by the wall clock: timers stand still while the Mac sleeps,
-        // so a plain 6 h interval never came on a laptop closed overnight
+        // Every hour by the wall clock: timers stand still while the Mac sleeps,
+        // so a plain interval never came on a laptop closed overnight
         setInterval(() => updateCheckDue(update.checkedAt, Date.now()) && checkUpdates(false), 10 * 60 * 1000);
         powerMonitor.on('resume', () => setTimeout(() => updateCheckDue(update.checkedAt, Date.now()) && checkUpdates(false), 30000));
         if (isMac) powerMonitor.on('shutdown', () => (update.shutdown = true));
         setTimeout(() => ping(true), 5000);
         checkHost();
-        app.on('browser-window-focus', () => checkHost(FOCUS_GAP_MS));
+        app.on('browser-window-focus', () => {
+          checkHost(FOCUS_GAP_MS);
+          // Back to the app: an update check if the last one was 20 min ago or more
+          if (updateCheckDue(update.checkedAt, Date.now(), FOCUS_CHECK_MS)) checkUpdates(false);
+          // Back from «Open in the browser»: the page that sent the person there shows what changed
+          // (a linked service, a connected Alor)
+          const back = browserReturn;
+          browserReturn = null;
+          if (!back || Date.now() - back.at > BROWSER_RETURN_MS) return;
+          for (const w of windows) {
+            for (const c of [w.webContents, sections.get(w)?.view.webContents]) if (c && !c.isDestroyed() && c.id === back.id && isOurUrl(c.getURL())) c.reload();
+          }
+        });
         setInterval(() => ping(false), PING_EVERY_MS);
       }
     });

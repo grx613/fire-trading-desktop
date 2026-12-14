@@ -115,6 +115,87 @@ export function siteUrlFor(u, fallback = {}) {
   return `https://${host}/${lang}/trading`;
 }
 
+/**
+ * The public address of what an app page shows, for «Copy link» (full audit
+ * 12.12.2026, D20: the app's own address gave the receiver a bare terminal in the
+ * browser). The app terminal → the site's /<lang>/trading with the chart (?s=,
+ * ?tf=) or the shared chart /trading/s/<id>; the app news feed → the site's feed
+ * with the same filters («Blogs» → /blogs); any other app address → the site's
+ * terminal; a page of the site (a story, a symbol, «Me»…) — itself. The host is
+ * the one the app talks to (.chat or .ru). null — not our site.
+ */
+export function publicUrlFor(u) {
+  if (!isOurUrl(u)) return null;
+  const url = parse(u);
+  const m = /^\/(ru|en|es|fr)\/app\/desktop(?:\/([a-z-]+))?\/?$/.exec(url.pathname);
+  if (!m) return url.href;
+  const [, lang, part] = m;
+  const q = url.searchParams;
+  const qs = (p) => (p.toString() ? `?${p.toString().replace(/%3A/gi, ':')}` : '');
+  if (part === 'news') {
+    if (q.get('kind') === 'blogs') return `${url.origin}/${lang}/blogs`;
+    q.delete('kind');
+    return `${url.origin}/${lang}${qs(q)}`;
+  }
+  if (part === 'trading') {
+    const shared = q.get('shared');
+    if (shared && /^[A-Za-z0-9_-]{1,40}$/.test(shared)) return `${url.origin}/${lang}/trading/s/${shared}`;
+    const keep = new URLSearchParams();
+    for (const k of ['s', 'tf']) if (q.get(k)) keep.set(k, q.get(k));
+    return `${url.origin}/${lang}/trading${qs(keep)}`;
+  }
+  return `${url.origin}/${lang}/trading`;
+}
+
+/** The same address of our site in another language (/ru/me → /en/me); a page without a language prefix — unchanged. */
+export function withLang(u, lang) {
+  if (!isOurUrl(u) || !LANGS.includes(lang)) return u;
+  const url = parse(u);
+  if (!/^\/(?:ru|en|es|fr)(?=\/|$)/.test(url.pathname)) return url.href;
+  url.pathname = url.pathname.replace(/^\/(?:ru|en|es|fr)(?=\/|$)/, `/${lang}`);
+  return url.href;
+}
+
+// A place of our site opened in the system browser on purpose (full audit
+// 12.12.2026, D11): linking Google, Yandex, VK ID or Telegram and the Alor
+// connection in one step ask the provider's password — in the app window that
+// is the wrong place, so the site draws a button «Open in the browser» for the
+// app (/<lang>/app/desktop/browser?to=<path of our site>). The app catches the
+// address and opens the place in the browser instead; a browser that gets the
+// address itself is sent to the place by the site.
+const BROWSER_PATH = /^\/(?:ru|en|es|fr)\/app\/desktop\/browser\/?$/;
+const BROWSER_TO = /^\/(?:ru|en|es|fr)(?:\/[A-Za-z0-9._~%!$&'()*+,;=:@/-]*)?(?:\?[^#\s\\]*)?(?:#[A-Za-z0-9_-]{0,64})?$/;
+/** The page of our site an «Open in the browser» address asks for (https://<host>/<to>) or null. */
+export function browserOpenTarget(u) {
+  if (!isOurUrl(u)) return null;
+  const url = parse(u);
+  if (!BROWSER_PATH.test(url.pathname)) return null;
+  const to = url.searchParams.get('to') || '';
+  if (!BROWSER_TO.test(to) || to.includes('//') || to.includes('\\')) return null;
+  const out = parse(`${url.origin}${to}`);
+  return out && out.origin === url.origin ? out.href : null;
+}
+
+/**
+ * The items of the Account menu (full audit 12.12.2026, D19): only what can be
+ * done now. Signed in — who is signed in, «Me» and «Sign out»; a guest — the two
+ * ways to sign in. «Open the site in the browser» — always.
+ * Answer: [{ action } | { nick } | { separator: true }]; action null — not known yet: the guest's items.
+ */
+export function accountMenu({ signedIn = false, nick = '' } = {}) {
+  const site = [{ separator: true }, { action: 'open-site' }];
+  if (!signedIn) return [{ action: 'login' }, { action: 'login-window' }, ...site];
+  return [...(nick ? [{ nick: String(nick).slice(0, 40) }] : []), { action: 'open-me' }, { action: 'logout' }, ...site];
+}
+
+// The menu bar of Linux is GTK's own: light over the dark app whatever the
+// theme of the app (full audit 12.12.2026, V8; the owner: «yes, our own look»).
+// There the bar is hidden and the same menu opens from the «Menu» button of
+// the section rail (drawn in the app's theme by the site) or by F10 — as many
+// Electron apps on Linux do. Windows and macOS keep their native menu.
+export const HIDDEN_MENU_BAR = ['linux'];
+export const menuBarHidden = (platform) => HIDDEN_MENU_BAR.includes(platform);
+
 /** Is this a sign-in page of our site (the only place a sign-in flow may start from). */
 export function isLoginPage(u) {
   if (!isOurUrl(u)) return false;
@@ -229,6 +310,8 @@ export function sectionUrl(section, current, fallback = {}) {
     favorites: `app/${PLATFORM}/favorites`,
     alerts: 'alerts',
     me: 'me',
+    // The phrase sign-in in the section view («Sign in with the phrase…» of the Account menu)
+    login: 'login?next=%2Fme',
     portfolio: 'portfolio',
     feedback: 'feedback',
     help: 'trading/custom-indicators',
@@ -267,6 +350,34 @@ export function sectionOf(u) {
   // terminal stays alive (0.1.5 kept only a story and a blog post here)
   return 'news';
 }
+
+// Sections that show the state of the terminal (its watchlist stars, its
+// alerts, the portfolio it trades into): before one is shown, the terminal
+// sends what waits to the account (main.js, chart.saveNow; full audit
+// 12.12.2026, D15: a star and «Favorites» at once — an empty list), and a
+// section shown again reads it anew.
+export const STATE_SECTIONS = ['favorites', 'alerts', 'portfolio'];
+
+/**
+ * The section an action of the menu or a shortcut opens over the terminal, or
+ * null. «Sign in with the phrase» is the sign-in page in the section view over
+ * the terminal — the terminal is not unloaded (full audit 12.12.2026, D10: the
+ * sign-in page replaced the terminal); the Account menu offers it to a guest
+ * only (accountMenu, D19), and the rail marks «Me» on it.
+ */
+export function actionSection(action) {
+  const m = /^open-(news|favorites|alerts|portfolio|me)$/.exec(String(action || ''));
+  if (m) return m[1];
+  return { 'login-window': 'login', feedback: 'feedback', 'help-scripts': 'help', privacy: 'privacy' }[action] || null;
+}
+
+/**
+ * An answer of our site that means «the site is not answering» rather than a
+ * page: the gateway and Cloudflare could not reach it (502, 503, 504,
+ * 520–530). The app shows its own «Cannot reach the site» page then and tries
+ * again — not an empty dark view (full audit 12.12.2026, D4).
+ */
+export const siteDown = (code) => [502, 503, 504].includes(Number(code)) || (Number(code) >= 520 && Number(code) <= 530);
 
 /**
  * The start of a sign-in that must go through the system browser
@@ -308,6 +419,8 @@ export const SHORTCUTS = [
   { action: 'open-me', key: '6', mod: true },
   { action: 'toggle-rail', key: 'b', mod: true },
   { action: 'copy-link', key: 'l', mod: true, shift: true },
+  // The menu of the hidden menu bar (HIDDEN_MENU_BAR): F10, as GTK opens a menu bar
+  { action: 'app-menu', key: 'F10', only: HIDDEN_MENU_BAR },
 ];
 
 /** Accelerator string of a shortcut for Electron menus ('CmdOrCtrl+N'). */
@@ -325,6 +438,7 @@ export function shortcutFor(input, platform) {
   const mod = platform === 'darwin' ? Boolean(input.meta) && !input.control : Boolean(input.control) && !input.meta;
   const plain = !input.control && !input.meta;
   for (const s of SHORTCUTS) {
+    if (s.only && !s.only.includes(platform)) continue;
     if (s.mod ? !mod : !plain) continue;
     if (Boolean(s.shift) !== Boolean(input.shift) && !(s.key === '+' || s.key === '=')) continue;
     if (input.alt) continue;

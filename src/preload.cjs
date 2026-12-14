@@ -12,7 +12,7 @@
 // them on a click of [data-app-rail-toggle] and on the main process's
 // `fire:rail`, and tells the main process the choice — it keeps it and passes
 // it to every other page. The page's own scripts get nothing new.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const OUR_HOSTS = ['fire.bothub.chat', 'fire.bothub.ru'];
 const ours = location.protocol === 'https:' && OUR_HOSTS.includes(location.hostname) && !location.port;
@@ -145,4 +145,40 @@ if (ours) {
     },
     true,
   );
+}
+
+// The «Menu» button of the rail (full audit 12.12.2026, V8): where the app hides the system menu
+// bar (Linux: GTK draws it light over the dark app), the site's hidden slot [data-app-menu] is
+// shown and a real press opens the app menu under it. Elsewhere the slot stays hidden.
+if (ours) {
+  let on = false;
+  try {
+    on = ipcRenderer.sendSync('fire:menu-get') === true;
+  } catch {}
+  if (on) {
+    const paint = () => {
+      const b = document.querySelector && document.querySelector('[data-app-menu]');
+      if (b) b.hidden = false;
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paint);
+    else paint();
+    document.addEventListener('soft-nav', paint);
+    document.addEventListener(
+      'click',
+      (e) => {
+        const b = e.target && e.target.closest ? e.target.closest('[data-app-menu]') : null;
+        if (!b) return;
+        e.preventDefault();
+        if (!e.isTrusted) return;
+        const r = b.getBoundingClientRect();
+        // CSS pixels of the page → points of the window (the page may be zoomed: View → Zoom)
+        let z = 1;
+        try {
+          z = webFrame.getZoomFactor() || 1;
+        } catch {}
+        ipcRenderer.send('fire:menu', { x: Math.round(r.right * z), y: Math.round(r.top * z) });
+      },
+      true,
+    );
+  }
 }

@@ -18,6 +18,7 @@ import {
   LEGACY_BUNDLE,
   netFetch,
   UPDATE_CHECK_MS,
+  FOCUS_CHECK_MS,
   updateCheckDue,
   legacyRemovable,
   legacySibling,
@@ -305,8 +306,16 @@ test('the bug of 0.1.3: a fetch that cannot stop at a redirect breaks every chec
   assert.match(main, /netFetch\(\(o\) => net\.request\(/);
 });
 
-test('checks: at start, then every 6 h by the wall clock (sleep does not stop it)', () => {
+test('checks: at start, then every hour by the wall clock (sleep does not stop it), on focus after 20 min', () => {
+  // The owner, 14.12.2026: "6 hours is far too long"
+  assert.equal(UPDATE_CHECK_MS, 3600 * 1000);
+  assert.equal(FOCUS_CHECK_MS, 20 * 60 * 1000);
   const t0 = Date.UTC(2026, 11, 8, 21, 0);
+  assert.equal(updateCheckDue(t0, t0 + 19 * 60 * 1000, FOCUS_CHECK_MS), false, 'focus soon after a check — no check');
+  assert.equal(updateCheckDue(t0, t0 + FOCUS_CHECK_MS, FOCUS_CHECK_MS), true);
+  assert.equal(updateCheckDue(t0, t0 - 60_000, FOCUS_CHECK_MS), true);
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  assert.match(main, /browser-window-focus[\s\S]{0,300}updateCheckDue\(update\.checkedAt, Date\.now\(\), FOCUS_CHECK_MS\)\) checkUpdates\(false\)/);
   assert.equal(updateCheckDue(0, t0), true);
   assert.equal(updateCheckDue(t0, t0 + UPDATE_CHECK_MS - 1), false);
   assert.equal(updateCheckDue(t0, t0 + UPDATE_CHECK_MS), true);

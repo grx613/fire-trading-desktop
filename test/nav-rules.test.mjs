@@ -4,6 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALLOWED_PERMISSIONS,
+  accountMenu,
+  browserOpenTarget,
+  menuBarHidden,
+  publicUrlFor,
+  withLang,
   SHORTCUTS,
   accelerator,
   canOpenExternal,
@@ -26,6 +31,9 @@ import {
   shortcutFor,
   siteUrlFor,
   startUrl,
+  actionSection,
+  siteDown,
+  STATE_SECTIONS,
 } from '../src/nav-rules.js';
 import { KEYS, rowOf, t } from '../src/i18n.js';
 import { normSettings, THEMES } from '../src/settings.js';
@@ -333,4 +341,103 @@ test('sections of the app window: the address → section; alerts and the portfo
 test('sign-in through the system browser: what starts it', () => {
   for (const u of ['https://fire.bothub.chat/ru/login?app=desktop', 'https://fire.bothub.ru/login?app=desktop&next=%2F', 'https://fire.bothub.chat/en/login/google?next=%2F', 'https://fire.bothub.chat/auth/google/callback']) assert.ok(isBrowserLoginStart(u), u);
   for (const u of ['https://fire.bothub.chat/ru/login', 'https://fire.bothub.chat/ru/login?app=desktop&state=abc', 'https://fire.bothub.chat/ru/login?app=android', 'https://fire.bothub.chat/login/yandex', 'https://evil.example/login?app=desktop', 'http://fire.bothub.chat/login?app=desktop']) assert.equal(isBrowserLoginStart(u), false, u);
+});
+
+// Full audit 12.12.2026: D10 — «Sign in in the app window» unloaded the
+// terminal and showed a signed-in person an empty sign-in form; D15 — a star
+// and «Favorites» at once showed an empty list; D4 — a section opened while the
+// site restarted (502 with an empty body) was an empty dark view.
+test('menu actions open sections over the terminal; the phrase sign-in is over the terminal too', () => {
+  assert.equal(actionSection('login-window'), 'login');
+  assert.equal(actionSection('open-favorites'), 'favorites');
+  assert.equal(actionSection('open-me'), 'me');
+  assert.equal(actionSection('feedback'), 'feedback');
+  assert.equal(actionSection('help-scripts'), 'help');
+  assert.equal(actionSection('privacy'), 'privacy');
+  for (const a of ['login', 'logout', 'reload', 'open-trading', 'new-tab', 'open-x', '', undefined]) assert.equal(actionSection(a), null, String(a));
+  // Every section an action names has an address
+  for (const a of ['login-window', 'open-news', 'open-alerts', 'open-portfolio', 'feedback', 'help-scripts', 'privacy']) assert.ok(sectionUrl(actionSection(a), 'https://fire.bothub.chat/ru/app/desktop/trading'), a);
+  assert.equal(sectionUrl(actionSection('login-window'), 'https://fire.bothub.chat/ru/app/desktop/trading'), 'https://fire.bothub.chat/ru/login?next=%2Fme');
+  // The sign-in page belongs to the view it opens in: never the terminal
+  assert.equal(sectionOf(sectionUrl('login', 'https://fire.bothub.chat/ru/app/desktop/trading')), null);
+});
+
+test('sections that show the terminal state wait for its save', () => {
+  assert.deepEqual([...STATE_SECTIONS].sort(), ['alerts', 'favorites', 'portfolio']);
+  for (const s of STATE_SECTIONS) assert.ok(APP_SECTIONS.includes(s), s);
+  assert.equal(sectionOf('https://fire.bothub.chat/ru/app/desktop/favorites'), 'favorites');
+});
+
+test('the site is not answering: gateway and Cloudflare codes, not pages', () => {
+  for (const c of [502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530, '502']) assert.ok(siteDown(c), String(c));
+  for (const c of [200, 301, 304, 403, 404, 429, 500, 501, 519, 531, 0, undefined, null]) assert.ok(!siteDown(c), String(c));
+});
+
+// Full audit 12.12.2026, D20: «Copy link» put the app's own address
+// (/ru/app/desktop/trading?s=…) on the clipboard — a bare terminal in a browser.
+test('«Copy link» gives the public address of the place', () => {
+  const h = 'https://fire.bothub.chat';
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/trading?s=VIZ:USD-RUB`), `${h}/ru/trading?s=VIZ:USD-RUB`);
+  assert.equal(publicUrlFor(`${h}/en/app/desktop/trading?s=RU%3ASBER&tf=1h&w=abc`), `${h}/en/trading?s=RU:SBER&tf=1h`);
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/trading`), `${h}/ru/trading`);
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/trading?shared=Ab_9`), `${h}/ru/trading/s/Ab_9`);
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/trading?shared=../x`), `${h}/ru/trading`);
+  assert.equal(publicUrlFor(`${h}/es/app/desktop/news?cat=crypto&kind=news`), `${h}/es?cat=crypto`);
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/news?kind=blogs`), `${h}/ru/blogs`);
+  assert.equal(publicUrlFor(`${h}/ru/app/desktop/favorites`), `${h}/ru/trading`);
+  // The mirror stays the mirror; a site page is itself
+  assert.equal(publicUrlFor('https://fire.bothub.ru/ru/app/desktop/trading?s=CRYPTO:BTC'), 'https://fire.bothub.ru/ru/trading?s=CRYPTO:BTC');
+  assert.equal(publicUrlFor(`${h}/ru/news/123-nvda`), `${h}/ru/news/123-nvda`);
+  assert.equal(publicUrlFor('https://evil.example/ru/app/desktop/trading'), null);
+  assert.equal(publicUrlFor('http://fire.bothub.chat/ru/app/desktop/trading'), null);
+});
+
+// D13: the language of the app — the same page in another language
+test('the same address in another language', () => {
+  assert.equal(withLang('https://fire.bothub.chat/ru/app/desktop/trading?s=X', 'en'), 'https://fire.bothub.chat/en/app/desktop/trading?s=X');
+  assert.equal(withLang('https://fire.bothub.chat/ru/me#me-prefs', 'fr'), 'https://fire.bothub.chat/fr/me#me-prefs');
+  assert.equal(withLang('https://fire.bothub.chat/ru', 'es'), 'https://fire.bothub.chat/es');
+  assert.equal(withLang('https://fire.bothub.chat/api/x', 'en'), 'https://fire.bothub.chat/api/x');
+  assert.equal(withLang('https://fire.bothub.chat/ru/me', 'de'), 'https://fire.bothub.chat/ru/me');
+  assert.equal(withLang('https://evil.example/ru/me', 'en'), 'https://evil.example/ru/me');
+});
+
+// D11: linking a sign-in service and Alor in one step — a button that opens the
+// place in the system browser. The address the site draws, the place it asks for;
+// anything not of our site is refused (the same check as lib/app-mode.js, browserTo)
+test('«Open in the browser»: only a place of our site', () => {
+  const h = 'https://fire.bothub.chat';
+  const b = (to) => `${h}/ru/app/desktop/browser?to=${encodeURIComponent(to)}`;
+  assert.equal(browserOpenTarget(b('/ru/me#me-security')), `${h}/ru/me#me-security`);
+  assert.equal(browserOpenTarget(b('/en/me/keys#me-keys-alor')), `${h}/en/me/keys#me-keys-alor`);
+  assert.equal(browserOpenTarget('https://fire.bothub.ru/ru/app/desktop/browser?to=%2Fru%2Fme'), 'https://fire.bothub.ru/ru/me');
+  for (const to of ['//evil.example/x', '/ru//evil.example', 'https://evil.example/', '/ru\\evil', '/me', 'javascript:alert(1)', '/ru/me#<x>', '', '/ru/ me'])
+    assert.equal(browserOpenTarget(b(to)), null, to);
+  assert.equal(browserOpenTarget(`${h}/ru/app/desktop/trading?to=%2Fru%2Fme`), null);
+  assert.equal(browserOpenTarget('https://evil.example/ru/app/desktop/browser?to=%2Fru%2Fme'), null);
+});
+
+// D19: the Account menu showed «Sign out» to a guest and «Sign in» after a sign-in
+test('the Account menu follows the sign-in', () => {
+  const acts = (m) => m.filter((x) => x.action).map((x) => x.action);
+  assert.deepEqual(acts(accountMenu({ signedIn: false })), ['login', 'login-window', 'open-site']);
+  assert.deepEqual(acts(accountMenu({ signedIn: true, nick: 'qa' })), ['open-me', 'logout', 'open-site']);
+  assert.deepEqual(accountMenu({ signedIn: true, nick: 'qa' })[0], { nick: 'qa' });
+  assert.ok(!accountMenu({ signedIn: true }).some((x) => x.nick), 'no nick yet — no line');
+  for (const signedIn of [true, false]) {
+    const a = acts(accountMenu({ signedIn }));
+    assert.equal(a.includes('logout'), signedIn);
+    assert.equal(a.includes('login') || a.includes('login-window'), !signedIn);
+  }
+});
+
+// V8: the GTK menu bar is light over the dark app — hidden on Linux, the menu opens from the rail and F10
+test('the menu bar is hidden on Linux only; F10 opens the menu there', () => {
+  assert.equal(menuBarHidden('linux'), true);
+  assert.equal(menuBarHidden('win32'), false);
+  assert.equal(menuBarHidden('darwin'), false);
+  const f10 = { type: 'keyDown', key: 'F10' };
+  assert.equal(shortcutFor(f10, 'linux'), 'app-menu');
+  assert.equal(shortcutFor(f10, 'win32'), null);
+  assert.equal(shortcutFor(f10, 'darwin'), null);
 });

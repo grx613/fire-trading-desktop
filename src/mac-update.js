@@ -359,7 +359,16 @@ export async function guardedFetch(fetchFn, url, init = {}) {
   throw new Error('update: too many redirects');
 }
 
-// Update checks: at start and then every UPDATE_CHECK_MS by the wall clock
-export const UPDATE_CHECK_MS = 6 * 3600 * 1000;
-/** Is the next automatic check due (checkedAt — the last one, 0 — none yet). */
-export const updateCheckDue = (checkedAt, now) => !checkedAt || now - checkedAt >= UPDATE_CHECK_MS || now < checkedAt;
+// Update checks (0.1.8; the owner, 14.12.2026: "6 hours is far too long"): at
+// start, every UPDATE_CHECK_MS by the wall clock and when a window of the app
+// comes to the front if the last check was FOCUS_CHECK_MS ago or more. Each
+// check is one small file from the release download address (latest*.yml, not
+// the GitHub API with its hourly limit per address): at most ~3 an hour per app
+export const UPDATE_CHECK_MS = 3600 * 1000;
+export const FOCUS_CHECK_MS = 20 * 60 * 1000;
+/**
+ * Is the next automatic check due (checkedAt — the last one, 0 — none yet;
+ * every — the gap: UPDATE_CHECK_MS on the timer, FOCUS_CHECK_MS on focus).
+ * The clock went back (now < checkedAt) — due.
+ */
+export const updateCheckDue = (checkedAt, now, every = UPDATE_CHECK_MS) => !checkedAt || now - checkedAt >= every || now < checkedAt;

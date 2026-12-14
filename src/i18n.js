@@ -71,6 +71,8 @@ const STRINGS = {
   paste: { ru: 'Вставить', en: 'Paste', es: 'Pegar', fr: 'Coller' },
   selectAll: { ru: 'Выделить всё', en: 'Select all', es: 'Seleccionar todo', fr: 'Tout sélectionner' },
   copyLink: { ru: 'Копировать адрес ссылки', en: 'Copy link address', es: 'Copiar dirección del enlace', fr: 'Copier l’adresse du lien' },
+  // View menu: the public address of the page in front (publicUrlFor, nav-rules.js)
+  copyPageLink: { ru: 'Скопировать ссылку', en: 'Copy link', es: 'Copiar enlace', fr: 'Copier le lien' },
   openLinkNewWindow: { ru: 'Открыть в новом окне', en: 'Open in new window', es: 'Abrir en una ventana nueva', fr: 'Ouvrir dans une nouvelle fenêtre' },
   back: { ru: 'Назад', en: 'Back', es: 'Atrás', fr: 'Précédent' },
   forward: { ru: 'Вперёд', en: 'Forward', es: 'Adelante', fr: 'Suivant' },
@@ -87,7 +89,11 @@ const STRINGS = {
   // Menu bar
   menuFile: { ru: 'Файл', en: 'File', es: 'Archivo', fr: 'Fichier' },
   menuView: { ru: 'Вид', en: 'View', es: 'Ver', fr: 'Affichage' },
-  menuAccount: { ru: 'Счёт', en: 'Account', es: 'Cuenta', fr: 'Compte' },
+  // «Аккаунт», not «Счёт»: «Счёт на бирже» of the terminal is the broker account (full audit 12.12.2026, D19)
+  menuAccount: { ru: 'Аккаунт', en: 'Account', es: 'Cuenta', fr: 'Compte' },
+  // View → Language: the name of each language in itself (t(<lang>, 'langName'))
+  language: { ru: 'Язык', en: 'Language', es: 'Idioma', fr: 'Langue' },
+  langName: { ru: 'Русский', en: 'English', es: 'Español', fr: 'Français' },
   menuHelp: { ru: 'Помощь', en: 'Help', es: 'Ayuda', fr: 'Aide' },
   newTab: { ru: 'Новая вкладка графика', en: 'New chart tab', es: 'Nueva pestaña de gráfico', fr: 'Nouvel onglet de graphique' },
   closeWindow: { ru: 'Закрыть окно', en: 'Close window', es: 'Cerrar ventana', fr: 'Fermer la fenêtre' },
@@ -95,7 +101,7 @@ const STRINGS = {
   fullscreen: { ru: 'Во весь экран', en: 'Full screen', es: 'Pantalla completa', fr: 'Plein écran' },
   theme: { ru: 'Тема', en: 'Theme', es: 'Tema', fr: 'Thème' },
   zoom: { ru: 'Масштаб', en: 'Zoom', es: 'Zoom', fr: 'Zoom' },
-  signIn: { ru: 'Войти в окне приложения…', en: 'Sign in in the app window…', es: 'Entrar en la ventana de la aplicación…', fr: 'Se connecter dans la fenêtre de l’application…' },
+  signIn: { ru: 'Войти фразой…', en: 'Sign in with the phrase…', es: 'Entrar con la frase…', fr: 'Se connecter avec la phrase…' },
   signOut: { ru: 'Выйти из аккаунта', en: 'Sign out', es: 'Cerrar sesión', fr: 'Se déconnecter' },
   openSite: { ru: 'Открыть сайт в браузере', en: 'Open the site in browser', es: 'Abrir el sitio en el navegador', fr: 'Ouvrir le site dans le navigateur' },
   howTo: { ru: 'Как пользоваться', en: 'How to use', es: 'Cómo usarlo', fr: 'Mode d’emploi' },
@@ -116,7 +122,7 @@ const STRINGS = {
   secFavorites: { ru: 'Избранное', en: 'Favorites', es: 'Favoritos', fr: 'Favoris' },
   secAlerts: { ru: 'Оповещения', en: 'Alerts', es: 'Alertas', fr: 'Alertes' },
   secPortfolio: { ru: 'Портфель', en: 'Portfolio', es: 'Cartera', fr: 'Portefeuille' },
-  secMe: { ru: 'Я: кабинет', en: 'Me: account', es: 'Yo: cuenta', fr: 'Moi : compte' },
+  secMe: { ru: 'Я', en: 'Me', es: 'Yo', fr: 'Moi' },
   // Sign-in through the system browser (browser-login.js)
   signInBrowser: { ru: 'Войти через браузер…', en: 'Sign in with the browser…', es: 'Entrar con el navegador…', fr: 'Se connecter via le navigateur…' },
   loginDone: { ru: 'Вход выполнен', en: 'Signed in', es: 'Sesión iniciada', fr: 'Connecté' },

@@ -59,8 +59,12 @@ export const pickUrl = (port, key) => `http://127.0.0.1:${port}${PICK_PATH}?k=${
  * The page's script: every probe at once (each for c.ms at most); the first
  * host in order that came whole wins. __CONF__ — { urls, path, min, ms }. The
  * Android app serves the same script (HostPick.kt; the site's test compares).
+ * Old browsers too (Chrome 58 of the Android 8.0 image in Firebase Test Lab,
+ * 10.12.2026: no AbortController, no Promise#finally — the page stuck on
+ * «Opening FiRe…»): no AbortController — the timer alone ends the probe, and
+ * any error shows the links to both hosts instead of hanging.
  */
-export const PICK_SCRIPT = `(async()=>{const c=__CONF__;const probe=(u)=>{const a=new AbortController();const tm=setTimeout(()=>a.abort(),c.ms);return fetch(new URL(u).origin+c.path,{cache:'no-store',credentials:'omit',mode:'cors',signal:a.signal}).then((r)=>(r.status===200?r.text():'')).then((b)=>b.length>=c.min&&b.startsWith('{"ok":true,"pad":"')).catch(()=>false).finally(()=>clearTimeout(tm))};const ps=c.urls.map(probe);for(let i=0;i<ps.length;i++){if(await ps[i]){location.replace(c.urls[i]);return}}document.getElementById('wait').hidden=true;document.getElementById('none').hidden=false})()`;
+export const PICK_SCRIPT = `(async()=>{const c=__CONF__;try{const probe=(u)=>new Promise((done)=>{const a=typeof AbortController==='function'?new AbortController():null;const tm=setTimeout(()=>{if(a)a.abort();done(false)},c.ms);const end=(ok)=>{clearTimeout(tm);done(ok)};Promise.resolve().then(()=>fetch(new URL(u).origin+c.path,{cache:'no-store',credentials:'omit',mode:'cors',signal:a?a.signal:undefined})).then((r)=>(r.status===200?r.text():'')).then((b)=>end(b.length>=c.min&&b.startsWith('{"ok":true,"pad":"'))).catch(()=>end(false))});const ps=c.urls.map(probe);for(let i=0;i<ps.length;i++){if(await ps[i]){location.replace(c.urls[i]);return}}}catch(e){}document.getElementById('wait').hidden=true;document.getElementById('none').hidden=false})()`;
 
 const esc = (x) => String(x).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
