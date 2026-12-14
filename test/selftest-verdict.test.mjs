@@ -4,7 +4,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selftestVerdict } from '../scripts/selftest-verdict.mjs';
-import { relangAppUrl, LAUNCH_TIMEOUT } from './e2e-harness.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { relangAppUrl, LAUNCH_TIMEOUT, homeDirs } from './e2e-harness.mjs';
 
 const good = { ok: true, url: 'https://fire.bothub.chat/en/app/desktop/trading?s=US:AAPL', ua: 'Mozilla/5.0 Chrome/156 Electron/45.6.1 Safari/537.36 FiReDesktop/0.1.8' };
 
@@ -30,4 +33,18 @@ test('e2e harness: the app is switched to the test language; launch waits long e
   assert.equal(relangAppUrl('https://fire.bothub.chat/en/login', 'ru'), null);
   // windows-2022: electron.launch timed out at 60 s twice (14.12.2026)
   assert.ok(LAUNCH_TIMEOUT >= 180_000);
+});
+
+test('e2e harness: the private home has the folders the app needs on every OS', () => {
+  // Catches: APPDATA pointed at a folder that did not exist — Electron on Windows
+  // threw «Failed to get 'appData' path» and electron.launch waited in vain (14.12.2026)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fire-home-test-'));
+  try {
+    const d = homeDirs(home);
+    for (const k of ['APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME']) assert.ok(fs.statSync(d[k]).isDirectory(), k);
+    assert.equal(d.HOME, home);
+    assert.equal(d.USERPROFILE, home);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

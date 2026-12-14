@@ -110,10 +110,7 @@ export async function startApp({ pw, port, display, lang = 'ru', home, env: extr
   const LANGS = { ru: 'ru_RU.UTF-8', en: 'en_US.UTF-8', es: 'es_ES.UTF-8', fr: 'fr_FR.UTF-8' };
   const appEnv = {
     ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: path.join(home, 'AppData'),
-    XDG_CONFIG_HOME: path.join(home, '.config'),
+    ...homeDirs(home),
     LANG: LANGS[lang] || 'en_US.UTF-8',
     LANGUAGE: lang,
     ELECTRON_DISABLE_SECURITY_WARNINGS: '1',
@@ -222,6 +219,17 @@ export async function startApp({ pw, port, display, lang = 'ru', home, env: extr
       if (own) fs.rmSync(home, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * The folders of a private home for the app, created: Electron on Windows takes
+ * appData from APPDATA and fails to start when that folder does not exist
+ * («Failed to get 'appData' path» — e2e on windows-2022, 14.12.2026).
+ */
+export function homeDirs(home) {
+  const dirs = { HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: path.join(home, '.config') };
+  for (const k of ['APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME']) fs.mkdirSync(dirs[k], { recursive: true });
+  return dirs;
 }
 
 export const LAUNCH_TIMEOUT = Number(process.env.E2E_LAUNCH_TIMEOUT) || 180_000;
